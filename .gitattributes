@@ -1,0 +1,8 @@
+* text=auto
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.pas.in text eol=crlf
+*.PrjScr text eol=crlf
+*.dfm text eol=crlf
+*.drawio text eol=lf
+*.png binary

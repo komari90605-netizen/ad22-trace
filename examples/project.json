@@ -1,0 +1,19 @@
+{
+  "project":"D:\\Demo\\Aurora\\Aurora.PrjPcb",
+  "documents":[
+    {"file":"01_Power.SchDoc","components":[
+      {"ref":"J1","uid":"AA01","symbol":"USB_C","value":"USB-C","pins":[{"number":"A4","name":"VBUS","net":"VBUS"}]},
+      {"ref":"U1","uid":"AA02","symbol":"LDO","value":"AP2112K","pins":[{"number":"1","name":"IN","net":"VBUS"},{"number":"5","name":"OUT","net":"+3V3"}]}
+    ]},
+    {"file":"02_Core.SchDoc","components":[
+      {"ref":"U2","uid":"BB01","symbol":"MCU","value":"STM32G0","pins":[{"number":"1","name":"VDD","net":"+3V3"},{"number":"2","name":"SDA","net":"I2C_SDA"},{"number":"3","name":"TX","net":"UART_TX"},{"number":"4","name":"MOSI","net":"SPI_MOSI"}]},
+      {"ref":"U3","uid":"BB02","symbol":"NOR_FLASH","value":"W25Q64","pins":[{"number":"5","name":"DI","net":"SPI_MOSI"}]}
+    ]},
+    {"file":"03_Interface.SchDoc","components":[
+      {"ref":"U4","uid":"CC01","symbol":"SENSOR","value":"SHT40","pins":[{"number":"1","name":"SDA","net":"I2C_SDA"}]},
+      {"ref":"J2","uid":"CC02","symbol":"HEADER","value":"UART","pins":[{"number":"1","name":"TX","net":"UART_TX"}]}
+    ]},
+    {"file":"Aurora.PcbDoc"},
+    {"file":"Notes.txt"}
+  ]
+}

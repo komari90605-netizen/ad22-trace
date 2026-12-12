@@ -1,0 +1,481 @@
+{ AD22 DelphiScript. Start only one panel per IPC directory. }
+Const
+    Inbox = '@INBOX@';
+Var
+    TraceBusy : Boolean;
+    LastRead, LastSeen, LastData, Phase : String;
+    HighlightSheet : WideString;
+
+{ TStringList files stay ASCII even on Windows installations using a legacy code page. }
+Function Wire(S : WideString) : String;
+Var I, N : Integer;
+Begin
+    Result := '';
+    For I := 1 To Length(S) Do
+    Begin
+        N := Ord(S[I]);
+        If (N < 32) Or (N > 125) Then Result := Result + '~' + IntToHex(N,4)
+        Else Result := Result + S[I];
+    End;
+End;
+
+Procedure LabelRow(Lines : TStringList; Item : INetItem; CaptionText : WideString);
+Var Flat : WideString;
+Begin
+    Flat := Item.DM_FlattenedNetName;
+    If (Flat <> '') And (CaptionText <> '') Then
+        Lines.Add('LABEL' + #9 + Wire(Flat) + #9 + Wire(CaptionText));
+End;
+
+Function Capture(P : IProject; Lines : TStringList) : Boolean;
+Var
+    D : IDocument;
+    C : IComponent;
+    Pin : INetItem;
+    Signal : INet;
+    OpenDoc : IServerDocument;
+    Dirty : String;
+    I, J, K : Integer;
+    F : WideString;
+Begin
+    Result := False;
+    If P = Nil Then Exit;
+    If P.DM_ProjectFullPath = '' Then Exit;
+    Phase := 'compile';
+    If P.DM_NeedsCompile Then P.DM_Compile;
+    Lines.Add('PROJECT' + #9 + Wire(P.DM_ProjectFullPath));
+    For I := 0 To P.DM_LogicalDocumentCount - 1 Do
+    Begin
+        Phase := 'document ' + IntToStr(I);
+        D := P.DM_LogicalDocuments(I);
+        F := D.DM_FullPath;
+        Dirty := '0';
+        OpenDoc := Client.GetDocumentByPath(F);
+        If OpenDoc <> Nil Then If OpenDoc.Modified Then Dirty := '1';
+        Lines.Add('DOC' + #9 + Wire(F) + #9 + Dirty);
+        If UpperCase(ExtractFileExt(F)) = '.SCHDOC' Then
+        Begin
+            Phase := 'nets';
+            For J := 0 To D.DM_NetCount - 1 Do
+            Begin
+                Signal := D.DM_Nets(J);
+                For K := 0 To Signal.DM_NetLabelCount - 1 Do
+                Begin
+                    Pin := Signal.DM_NetLabels(K);
+                    LabelRow(Lines,Pin,Pin.DM_NetLabelText);
+                End;
+                For K := 0 To Signal.DM_PowerObjectCount - 1 Do
+                Begin
+                    Pin := Signal.DM_PowerObjects(K);
+                    LabelRow(Lines,Pin,Pin.DM_PowerText);
+                End;
+                For K := 0 To Signal.DM_PortCount - 1 Do
+                Begin
+                    Pin := Signal.DM_Ports(K);
+                    LabelRow(Lines,Pin,Pin.DM_PortName);
+                End;
+            End;
+            For J := 0 To D.DM_ComponentCount - 1 Do
+            Begin
+                Phase := 'component ' + IntToStr(J);
+                C := D.DM_Components(J);
+                Lines.Add('PART' + #9 + Wire(C.DM_LogicalDesignator) + #9 +
+                    Wire(C.DM_UniqueId) + #9 + Wire(C.DM_Comment) + #9 + Wire(C.DM_LibraryReference) +
+                    #9 + IntToStr(C.DM_LocationX) + #9 + IntToStr(C.DM_LocationY));
+                Phase := 'pins ' + IntToStr(J);
+                For K := 0 To C.DM_PinCount - 1 Do
+                Begin
+                    Pin := C.DM_Pins(K);
+                    Lines.Add('PIN' + #9 + Wire(Pin.DM_PinNumber) + #9 +
+                        Wire(Pin.DM_PinName) + #9 + Wire(Pin.DM_FlattenedNetName));
+                End;
+            End;
+        End;
+    End;
+    Result := True;
+End;
+
+Procedure Failure(Lines : TStringList; Msg : String);
+Begin
+    Lines.Clear;
+    Lines.Add('ERROR' + #9 + Wire(Msg));
+End;
+
+Procedure BoardRows(F : WideString; Lines : TStringList);
+Var
+    B : IPCB_Board;
+    It : IPCB_BoardIterator;
+    Part : IPCB_Component;
+    NetObj : IPCB_Net;
+    PanelBoard : IPCB_EmbeddedBoard;
+Begin
+    B := PCBServer.GetCurrentPCBBoard;
+    If B = Nil Then Begin Failure(Lines,'No PCB editor'); Exit; End;
+    If UpperCase(B.FileName) <> UpperCase(F) Then Begin Failure(Lines,'Wrong board'); Exit; End;
+    Lines.Add('BOARD' + #9 + Wire(F));
+    It := B.BoardIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(eEmbeddedBoardObject));
+        It.AddFilter_LayerSet(AllLayers);
+        It.AddFilter_Method(eProcessAll);
+        PanelBoard := It.FirstPCBObject;
+        While PanelBoard <> Nil Do
+        Begin
+            Lines.Add('ARRAY' + #9 + Wire(PanelBoard.DocumentPath) + #9 +
+                IntToStr(PanelBoard.RowCount) + #9 + IntToStr(PanelBoard.ColCount));
+            PanelBoard := It.NextPCBObject;
+        End;
+    Finally
+        B.BoardIterator_Destroy(It);
+    End;
+    It := B.BoardIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(eComponentObject));
+        It.AddFilter_LayerSet(AllLayers);
+        It.AddFilter_Method(eProcessAll);
+        Part := It.FirstPCBObject;
+        While Part <> Nil Do
+        Begin
+            Lines.Add('FOOTPRINT' + #9 + Wire(Part.Name.Text) + #9 + Wire(Part.Pattern) + #9 +
+                FloatToStr(CoordToMMs(Part.X)) + #9 + FloatToStr(CoordToMMs(Part.Y)));
+            Part := It.NextPCBObject;
+        End;
+    Finally
+        B.BoardIterator_Destroy(It);
+    End;
+    It := B.BoardIterator_Create;
+    Try
+        It.AddFilter_ObjectSet(MkSet(eNetObject));
+        It.AddFilter_LayerSet(AllLayers);
+        It.AddFilter_Method(eProcessAll);
+        NetObj := It.FirstPCBObject;
+        While NetObj <> Nil Do
+        Begin
+            Lines.Add('NET' + #9 + Wire(NetObj.Name));
+            NetObj := It.NextPCBObject;
+        End;
+    Finally
+        B.BoardIterator_Destroy(It);
+    End;
+End;
+
+{ Test first-level object kinds explicitly. Some AD22 object sets omit high IDs. }
+Function IsTraceGraphic(Kind : Integer) : Boolean;
+Begin
+    Result := False;
+    Case Kind Of
+        eSchComponent,eNetLabel,ePowerObject,ePort,eWire,eJunction,eBus,
+        eBusEntry,eNoERC,eLine,eRectangle,eRoundRectangle,eEllipse,eArc,
+        ePolygon,ePolyline,eLabel,eTextFrame,eImage,eSheetSymbol,eParameterSet,
+        eCrossSheetConnector,eBezier,ePie,eEllipticalArc,eNote : Result := True;
+    End;
+End;
+
+{ Use sheet-local compiled line handles so crossing wires from other nets stay dim. }
+Procedure FindWires(Doc : IDocument; Target : String; Handles : TStringList);
+Var
+    I, J : Integer;
+    Signal : INet;
+    H, Flat : WideString;
+Begin
+    If Target = '' Then Exit;
+    For I := 0 To Doc.DM_NetCount - 1 Do
+    Begin
+        Signal := Doc.DM_Nets(I);
+        Flat := '';
+        If Signal.DM_PinCount > 0 Then Flat := Signal.DM_Pins(0).DM_FlattenedNetName;
+        If (Flat = '') And (Signal.DM_NetLabelCount > 0) Then
+            Flat := Signal.DM_NetLabels(0).DM_FlattenedNetName;
+        If (Flat = '') And (Signal.DM_PortCount > 0) Then
+            Flat := Signal.DM_Ports(0).DM_FlattenedNetName;
+        If Wire(Flat) = Target Then
+        Begin
+            For J := 0 To Signal.DM_LineCount - 1 Do
+            Begin
+                H := Signal.DM_Lines(J).DM_SchHandle;
+                If H <> '' Then Handles.Add(H);
+            End;
+        End;
+    End;
+End;
+
+Procedure ClearTraceFilter(Sch : ISch_Document);
+Var
+    It : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+Begin
+    It := Sch.SchIterator_Create;
+    Try
+        It.SetState_IterationDepth(eIterateFirstLevel);
+        Obj := It.FirstSchObject;
+        While Obj <> Nil Do
+        Begin
+            If IsTraceGraphic(Obj.ObjectId) Then Obj.Dimmed := False;
+            Obj := It.NextSchObject;
+        End;
+    Finally
+        Sch.SchIterator_Destroy(It);
+    End;
+    Sch.GraphicallyInvalidate;
+    HighlightSheet := '';
+End;
+
+Procedure HighlightObjects(Doc : IDocument; F : WideString; Req, Lines : TStringList);
+Var
+    Sch : ISch_Document;
+    It : ISch_Iterator;
+    Obj : ISch_GraphicalObject;
+    Found, Handles : TStringList;
+    Match : Boolean;
+    RefText : String;
+    DimCount, WireCount : Integer;
+    SelectedCount : Integer;
+    N, I, Pass, PX, PY, XL, YL, XH, YH, Pad, CountLabels : Integer;
+Begin
+    Sch := SchServer.GetCurrentSchDocument;
+    If Sch = Nil Then Begin Failure(Lines,'No schematic editor'); Exit; End;
+    If UpperCase(Sch.DocumentName) <> UpperCase(F) Then Begin Failure(Lines,'Wrong sheet'); Exit; End;
+    Handles := TStringList.Create;
+    Found := TStringList.Create;
+    Try
+        Found.CaseSensitive := True;
+        Handles.CaseSensitive := True;
+        Phase := 'compiled lines';
+        FindWires(Doc,Req[4],Handles);
+        DimCount := 0;
+        SelectedCount := 0;
+        For Pass := 1 To 2 Do
+        Begin
+            If Pass = 2 Then
+            Begin
+                Phase := 'highlight';
+                ResetParameters;
+                AddStringParameter('Action','All');
+                RunProcess('Sch:DeSelect');
+                HighlightSheet := F;
+            End;
+            N := 0;
+            CountLabels := 0;
+            WireCount := 0;
+            It := Sch.SchIterator_Create;
+            Try
+                It.SetState_IterationDepth(eIterateFirstLevel);
+                Obj := It.FirstSchObject;
+                While Obj <> Nil Do
+                Begin
+                    If Not IsTraceGraphic(Obj.ObjectId) Then
+                    Begin
+                        Obj := It.NextSchObject;
+                        Continue;
+                    End;
+                    RefText := '';
+                    If Obj.ObjectId = eSchComponent Then
+                        RefText := 'C' + Wire(Obj.Designator.Text)
+                    Else If Req[4] <> '' Then
+                    Begin
+                        If Obj.ObjectId = ePort Then RefText := 'N' + Wire(Obj.Name);
+                        If Obj.ObjectId = eNetLabel Then RefText := 'N' + Wire(Obj.Text);
+                        If Obj.ObjectId = ePowerObject Then RefText := 'N' + Wire(Obj.Text);
+                    End;
+                    Match := False;
+                    If Obj.ObjectId = eWire Then
+                    Begin
+                        If Handles.Count > 0 Then Match := Handles.IndexOf(Obj.Handle) >= 0;
+                    End
+                    Else If RefText <> '' Then
+                        For I := 5 To Req.Count - 1 Do
+                            If Req[I] = RefText Then Match := True;
+                    If Pass = 2 Then
+                    Begin
+                        Obj.Dimmed := Not Match;
+                        If Obj.Dimmed Then Inc(DimCount);
+                        If Obj.Selection Then Inc(SelectedCount);
+                    End;
+                    If Match Then
+                    Begin
+                        Found.Add(RefText);
+                        PX := Obj.BoundingRectangle.X1;
+                        PY := Obj.BoundingRectangle.Y1;
+                        If N = 0 Then Begin XL := PX; XH := PX; YL := PY; YH := PY; End;
+                        If PX < XL Then XL := PX;
+                        If PX > XH Then XH := PX;
+                        If PY < YL Then YL := PY;
+                        If PY > YH Then YH := PY;
+                        PX := Obj.BoundingRectangle.X2;
+                        PY := Obj.BoundingRectangle.Y2;
+                        If PX < XL Then XL := PX;
+                        If PX > XH Then XH := PX;
+                        If PY < YL Then YL := PY;
+                        If PY > YH Then YH := PY;
+                        If Obj.ObjectId = eWire Then Inc(WireCount)
+                        Else If Obj.ObjectId <> eSchComponent Then Inc(CountLabels);
+                        Inc(N);
+                    End;
+                    Obj := It.NextSchObject;
+                End;
+            Finally
+                Sch.SchIterator_Destroy(It);
+            End;
+            If N = 0 Then Begin Failure(Lines,'Target missing in editor'); Exit; End;
+            For I := 5 To Req.Count - 1 Do
+                If Copy(Req[I],1,1) = 'C' Then
+                    If Found.IndexOf(Req[I]) < 0 Then Begin Failure(Lines,'Missing component in editor'); Exit; End;
+        End;
+        If SelectedCount > 0 Then
+        Begin
+            ResetParameters;
+            AddStringParameter('Action','All');
+            RunProcess('Sch:DeSelect');
+            Failure(Lines,'Unexpected selection during highlighting');
+            Exit;
+        End;
+        Sch.GraphicallyInvalidate;
+        ResetParameters;
+        Pad := MilsToCoord(350);
+        If (XH - XL) Div 6 > Pad Then Pad := (XH - XL) Div 6;
+        If (YH - YL) Div 6 > Pad Then Pad := (YH - YL) Div 6;
+        AddStringParameter('Action','ZoomArea');
+        AddStringParameter('Location1.x',IntToStr(XL - Pad));
+        AddStringParameter('Location1.y',IntToStr(YL - Pad));
+        AddStringParameter('Location2.x',IntToStr(XH + Pad));
+        AddStringParameter('Location2.y',IntToStr(YH + Pad));
+        RunProcess('Sch:Zoom');
+        Lines.Add('HIGHLIGHTED' + #9 + IntToStr(N) + #9 + IntToStr(CountLabels) + #9 + IntToStr(SelectedCount) + #9 + IntToStr(DimCount) + #9 + IntToStr(WireCount));
+    Finally
+        Found.Free;
+        Handles.Free;
+    End;
+End;
+
+Procedure ExecuteTrace(Req, Lines : TStringList);
+Var
+    W : IWorkspace;
+    P : IProject;
+    ViewDoc : IServerDocument;
+    CurrentSch : ISch_Document;
+    TargetDoc : IDocument;
+    F, Ext : WideString;
+    I : Integer;
+Begin
+    If Req[1] = 'CLEAR' Then
+    Begin
+        CurrentSch := SchServer.GetCurrentSchDocument;
+        If CurrentSch = Nil Then Begin Failure(Lines,'No schematic editor'); Exit; End;
+        If (HighlightSheet = '') Or (CurrentSch.DocumentName <> HighlightSheet) Then
+        Begin Failure(Lines,'No Trace highlight on this sheet'); Exit; End;
+        ClearTraceFilter(CurrentSch);
+        Lines.Add('CLEARED');
+        Exit;
+    End;
+    W := GetWorkspace;
+    P := W.DM_FocusedProject;
+    If Not Capture(P,Lines) Then Begin Failure(Lines,'Open a saved project first'); Exit; End;
+    If Req[1] = 'SNAPSHOT' Then
+    Begin
+        LastRead := Req[0];
+        LastData := Lines.Text;
+        Exit;
+    End;
+    If Req.Count < 4 Then Begin Failure(Lines,'Incomplete request'); Exit; End;
+    If (Req[2] <> LastRead) Or (LastData <> Lines.Text) Then
+    Begin Failure(Lines,'Project changed, verify again'); Exit; End;
+    LastRead := '';
+    Lines.Clear;
+    F := '';
+    For I := 0 To P.DM_LogicalDocumentCount - 1 Do
+        If Wire(P.DM_LogicalDocuments(I).DM_FullPath) = Req[3] Then
+        Begin
+            TargetDoc := P.DM_LogicalDocuments(I);
+            F := TargetDoc.DM_FullPath;
+        End;
+    Ext := UpperCase(ExtractFileExt(F));
+    If Not FileExists(Inbox + 'request.txt') Then Exit;
+    If (Req[1] = 'PCB') And (Ext = '.PCBDOC') Then ViewDoc := Client.OpenDocument('PCB',F)
+    Else If (Req[1] = 'HIGHLIGHT') And (Ext = '.SCHDOC') And (Req.Count >= 6) Then
+        ViewDoc := Client.OpenDocument('SCH',F)
+    Else Begin Failure(Lines,'Invalid project document'); Exit; End;
+    If ViewDoc = Nil Then Begin Failure(Lines,'Could not open document'); Exit; End;
+    Phase := Req[1];
+    Client.ShowDocument(ViewDoc);
+    If Req[1] = 'PCB' Then BoardRows(F,Lines)
+    Else HighlightObjects(TargetDoc,F,Req,Lines);
+End;
+
+Function ValidTicket(S : String) : Boolean;
+Var I : Integer;
+Begin
+    Result := False;
+    If Length(S) <> 36 Then Exit;
+    For I := 1 To 36 Do If Pos(S[I],'0123456789abcdef-') = 0 Then Exit;
+    Result := True;
+End;
+
+Procedure PollTimerTimer(Sender : TObject);
+Var
+    Req, Lines : TStringList;
+    Key, Tmp : String;
+Begin
+    If TraceBusy Then Exit;
+    If Not FileExists(Inbox + 'request.txt') Then Exit;
+    TraceBusy := True;
+    Req := TStringList.Create;
+    Lines := TStringList.Create;
+    Try
+        Try
+            Req.LoadFromFile(Inbox + 'request.txt');
+            If Req.Count < 2 Then Exit;
+            Key := Req[0];
+            If Not ValidTicket(Key) Then Exit;
+            If LastSeen = Key Then Exit;
+            LastSeen := Key;
+            Try
+                ExecuteTrace(Req,Lines);
+            Except
+                Failure(Lines,'AD API error during ' + Phase);
+            End;
+            Lines.Insert(0,Key);
+            Lines.Add('END');
+            Tmp := Inbox + Key + '.part';
+            Lines.SaveToFile(Tmp);
+            If RenameFile(Tmp,Inbox + Key + '.out') Then StateLabel.Caption := Req[1] + ' - ' + TimeToStr(Now);
+        Except
+            StateLabel.Caption := 'IPC error';
+        End;
+    Finally
+        Req.Free;
+        Lines.Free;
+        TraceBusy := False;
+    End;
+End;
+
+Procedure TracePanelClose(Sender : TObject; Var Action : TCloseAction);
+Var Sch : ISch_Document;
+Begin
+    PollTimer.Enabled := False;
+    If HighlightSheet <> '' Then
+    Begin
+        Sch := SchServer.GetCurrentSchDocument;
+        If Sch <> Nil Then If Sch.DocumentName = HighlightSheet Then ClearTraceFilter(Sch);
+    End;
+    LastRead := '';
+    LastData := '';
+End;
+
+Procedure StartTrace;
+Var Marker : TStringList;
+Begin
+    TraceBusy := False;
+    LastRead := '';
+    LastSeen := '';
+    HighlightSheet := '';
+    LastData := '';
+    TracePanel.Show;
+    PollTimer.Enabled := True;
+    Marker := TStringList.Create;
+    Try
+        Marker.Add(DateTimeToStr(Now));
+        Marker.SaveToFile(Inbox + 'started.txt');
+    Finally
+        Marker.Free;
+    End;
+End;

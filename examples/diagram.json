@@ -1,0 +1,18 @@
+{
+  "title":"Aurora · 环境监测节点",
+  "modules":[
+    {"id":"usb","kind":"io","label":"USB-C 输入","parts":[{"sheet":"01_Power.SchDoc","ref":"J1"}]},
+    {"id":"ldo","kind":"power","label":"3.3 V 稳压","parts":[{"sheet":"01_Power.SchDoc","ref":"U1"}]},
+    {"id":"cpu","kind":"control","label":"主控制器","parts":[{"sheet":"02_Core.SchDoc","ref":"U2"}]},
+    {"id":"sensor","kind":"analog","label":"温湿度传感","parts":[{"sheet":"03_Interface.SchDoc","ref":"U4"}]},
+    {"id":"flash","kind":"memory","label":"数据存储","parts":[{"sheet":"02_Core.SchDoc","ref":"U3"}]},
+    {"id":"uart","kind":"io","label":"串口调试","parts":[{"sheet":"03_Interface.SchDoc","ref":"J2"}]}
+  ],
+  "links":[
+    {"id":"input","from":"usb","to":"ldo","net":"VBUS"},
+    {"id":"rail","from":"ldo","to":"cpu","net":"+3V3"},
+    {"id":"i2c","from":"cpu","to":"sensor","net":"I2C_SDA","direction":"both"},
+    {"id":"spi","from":"cpu","to":"flash","net":"SPI_MOSI"},
+    {"id":"debug","from":"cpu","to":"uart","net":"UART_TX"}
+  ]
+}

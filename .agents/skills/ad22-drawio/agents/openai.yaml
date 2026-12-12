@@ -1,0 +1,4 @@
+interface:
+  display_name: "AD22 电路框图"
+  short_description: "读取当前 AD22 工程并生成可校验和交互定位的 draw.io 电路框图"
+  default_prompt: "使用 $ad22-drawio 为当前工程生成可交互的电路逻辑框图，并验证器件和网络映射。"

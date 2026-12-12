@@ -1,0 +1,36 @@
+<mxfile host="Trace"><diagram id="logic" name="Aurora · 环境监测节点">
+<mxGraphModel grid="1" page="0"><root><mxCell id="0"/><mxCell id="1" parent="0"/>
+<object id="usb" label="USB-C 输入&#10;J1" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" parts="[{&quot;sheet&quot;:&quot;01_Power.SchDoc&quot;,&quot;ref&quot;:&quot;J1&quot;}]" kind="io">
+<mxCell vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=0;fontSize=15;fontStyle=1;fillColor=#ffffff;strokeWidth=2;strokeColor=#2563af;fontColor=#183244;">
+<mxGeometry x="42" y="214" width="184" height="98" as="geometry"/></mxCell></object>
+<object id="ldo" label="3.3 V 稳压&#10;U1" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" parts="[{&quot;sheet&quot;:&quot;01_Power.SchDoc&quot;,&quot;ref&quot;:&quot;U1&quot;}]" kind="power">
+<mxCell vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=0;fontSize=15;fontStyle=1;fillColor=#ffffff;strokeWidth=2;strokeColor=#b76b12;fontColor=#183244;">
+<mxGeometry x="338" y="214" width="184" height="98" as="geometry"/></mxCell></object>
+<object id="cpu" label="主控制器&#10;U2" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" parts="[{&quot;sheet&quot;:&quot;02_Core.SchDoc&quot;,&quot;ref&quot;:&quot;U2&quot;}]" kind="control">
+<mxCell vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=0;fontSize=15;fontStyle=1;fillColor=#ffffff;strokeWidth=2;strokeColor=#08796c;fontColor=#183244;">
+<mxGeometry x="634" y="214" width="184" height="98" as="geometry"/></mxCell></object>
+<object id="sensor" label="温湿度传感&#10;U4" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" parts="[{&quot;sheet&quot;:&quot;03_Interface.SchDoc&quot;,&quot;ref&quot;:&quot;U4&quot;}]" kind="analog">
+<mxCell vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=0;fontSize=15;fontStyle=1;fillColor=#ffffff;strokeWidth=2;strokeColor=#9260b4;fontColor=#183244;">
+<mxGeometry x="970" y="214" width="184" height="98" as="geometry"/></mxCell></object>
+<object id="flash" label="数据存储&#10;U3" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" parts="[{&quot;sheet&quot;:&quot;02_Core.SchDoc&quot;,&quot;ref&quot;:&quot;U3&quot;}]" kind="memory">
+<mxCell vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=0;fontSize=15;fontStyle=1;fillColor=#ffffff;strokeWidth=2;strokeColor=#5263ba;fontColor=#183244;">
+<mxGeometry x="970" y="386" width="184" height="98" as="geometry"/></mxCell></object>
+<object id="uart" label="串口调试&#10;J2" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" parts="[{&quot;sheet&quot;:&quot;03_Interface.SchDoc&quot;,&quot;ref&quot;:&quot;J2&quot;}]" kind="io">
+<mxCell vertex="1" parent="1" style="rounded=1;arcSize=12;whiteSpace=wrap;html=0;fontSize=15;fontStyle=1;fillColor=#ffffff;strokeWidth=2;strokeColor=#2563af;fontColor=#183244;">
+<mxGeometry x="970" y="42" width="184" height="98" as="geometry"/></mxCell></object>
+<object id="input" label="VBUS" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" net="VBUS">
+<mxCell edge="1" source="usb" target="ldo" parent="1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;rounded=1;strokeWidth=2;strokeColor=#56758a;labelBackgroundColor=#ffffff;fontColor=#345167;fontSize=13;startArrow=none;endArrow=block;">
+<mxGeometry relative="1" as="geometry"><Array as="points"></Array></mxGeometry></mxCell></object>
+<object id="rail" label="+3V3" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" net="+3V3">
+<mxCell edge="1" source="ldo" target="cpu" parent="1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;rounded=1;strokeWidth=2;strokeColor=#56758a;labelBackgroundColor=#ffffff;fontColor=#345167;fontSize=13;startArrow=none;endArrow=block;">
+<mxGeometry relative="1" as="geometry"><Array as="points"></Array></mxGeometry></mxCell></object>
+<object id="i2c" label="I2C_SDA" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" net="I2C_SDA">
+<mxCell edge="1" source="cpu" target="sensor" parent="1" style="exitX=1;exitY=0.5;entryX=0;entryY=0.5;rounded=1;strokeWidth=2;strokeColor=#56758a;labelBackgroundColor=#ffffff;fontColor=#345167;fontSize=13;startArrow=block;endArrow=block;">
+<mxGeometry relative="1" as="geometry"><Array as="points"></Array></mxGeometry></mxCell></object>
+<object id="spi" label="SPI_MOSI" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" net="SPI_MOSI">
+<mxCell edge="1" source="cpu" target="flash" parent="1" style="exitX=1;exitY=0.7551020408163265;entryX=0;entryY=0.5;rounded=1;strokeWidth=2;strokeColor=#56758a;labelBackgroundColor=#ffffff;fontColor=#345167;fontSize=13;startArrow=none;endArrow=block;">
+<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="828" y="288"/><mxPoint x="828" y="435"/></Array></mxGeometry></mxCell></object>
+<object id="debug" label="UART_TX" trace="{&quot;version&quot;:&quot;1&quot;,&quot;project&quot;:&quot;Aurora.PrjPcb&quot;,&quot;sheet&quot;:&quot;&quot;,&quot;digest&quot;:&quot;5a034894bc3e7556d8d0588dff95d4ad3c6d8bca31f657545b198877a417f3c2&quot;}" net="UART_TX">
+<mxCell edge="1" source="cpu" target="uart" parent="1" style="exitX=1;exitY=0.25510204081632654;entryX=0;entryY=0.5;rounded=1;strokeWidth=2;strokeColor=#56758a;labelBackgroundColor=#ffffff;fontColor=#345167;fontSize=13;startArrow=none;endArrow=block;">
+<mxGeometry relative="1" as="geometry"><Array as="points"><mxPoint x="828" y="239"/><mxPoint x="828" y="91"/></Array></mxGeometry></mxCell></object>
+</root></mxGraphModel></diagram></mxfile>

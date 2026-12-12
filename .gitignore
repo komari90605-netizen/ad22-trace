@@ -1,0 +1,19 @@
+node_modules/
+.local-tools/
+.codex/
+bridge/ipc/
+bridge/TracePanel.pas
+output/
+target/
+dist/
+runtime/
+Trace.exe
+mcp-config.json
+test-results/
+*.log
+# Previous local browser prototype
+web/
+src/web.js
+tests/browser.js
+docs/reader.png
+docs/choices.png
