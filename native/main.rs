@@ -14,7 +14,10 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
-        Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*,
+        Controls::{Dialogs::*, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL},
+        HiDpi::*,
+        Input::KeyboardAndMouse::*,
+        Shell::*,
         WindowsAndMessaging::*,
     },
 };
@@ -158,9 +161,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 };
                 return 0;
             }
+            WM_COMMAND if w & 0xffff == 101 && (w >> 16) as u32 == EN_CHANGE => {
+                let mut buf = [0u16; 257];
+                let n = GetWindowTextW(l as HWND, buf.as_mut_ptr(), buf.len() as i32);
+                m.search(&String::from_utf16_lossy(&buf[..n as usize]));
+            }
             WM_SIZE if w != SIZE_MINIMIZED as usize => {
                 m.width = pos(l as u16 as i32);
                 m.height = pos((l >> 16) as u16 as i32);
+                let edit = GetDlgItem(hwnd, 101);
+                if !edit.is_null() {
+                    let px = |x: i32| (x as f64 * m.dpi).round() as i32;
+                    MoveWindow(edit, px(m.width() + 16), px(135), px(SIDE - 32), px(30), 1);
+                }
                 m.scroll = m.scroll.min(m.max_scroll());
                 if m.fitted {
                     m.fit()
@@ -208,6 +221,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 }
             },
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                SetFocus(hwnd);
                 if y < TOP {
                     if let Some(j) = paint::buttons(m.width)
                         .iter()
@@ -326,10 +340,10 @@ fn main() {
             wide(if demo {
                 "Trace  ·  模拟工程"
             } else {
-                "Trace  ·  AD22 电路导航"
+                "Trace  ·  搜索预览版"
             })
             .as_ptr(),
-            WS_OVERLAPPEDWINDOW,
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             ((1440. * dpi) as i32).min(GetSystemMetrics(SM_CXSCREEN) * 9 / 10),
@@ -342,6 +356,44 @@ fn main() {
         if hwnd.is_null() {
             return;
         }
+        let edit = CreateWindowExW(
+            WS_EX_CLIENTEDGE,
+            wide("EDIT").as_ptr(),
+            null(),
+            WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL as u32,
+            0,
+            0,
+            0,
+            0,
+            hwnd,
+            101 as HMENU,
+            instance,
+            null(),
+        );
+        let font = CreateFontW(
+            -(16. * dpi) as i32,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            5,
+            0,
+            wide("Microsoft YaHei UI").as_ptr(),
+        );
+        SendMessageW(edit, WM_SETFONT, font as usize, 1);
+        SendMessageW(edit, EM_SETLIMITTEXT, 256, 0);
+        SendMessageW(
+            edit,
+            EM_SETCUEBANNER,
+            1,
+            wide("查位号、网络或模块  Ctrl+F").as_ptr() as isize,
+        );
         ShowWindow(hwnd, SW_SHOW);
         if let Some(file) = file {
             APP.with_borrow_mut(|m| {
@@ -351,8 +403,35 @@ fn main() {
         }
         let mut msg: MSG = zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if msg.message == WM_KEYDOWN {
+                let key = msg.wParam as u16;
+                let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
+                if ctrl && key == 0x46 {
+                    SetFocus(edit);
+                    SendMessageW(edit, EM_SETSEL, 0, -1);
+                    continue;
+                }
+                if key == VK_F3 || (msg.hwnd == edit && key == VK_RETURN) {
+                    APP.with_borrow_mut(|m| {
+                        m.next_match(GetKeyState(VK_SHIFT as i32) < 0);
+                        update(hwnd, m)
+                    });
+                    continue;
+                }
+                if msg.hwnd == edit && key == VK_ESCAPE {
+                    SetWindowTextW(edit, wide("").as_ptr());
+                    SetFocus(hwnd);
+                    continue;
+                }
+                if msg.hwnd == edit && (key == VK_F5 || (key == 0x4f && ctrl)) {
+                    SetFocus(hwnd);
+                    PostMessageW(hwnd, msg.message, msg.wParam, msg.lParam);
+                    continue;
+                }
+            }
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        DeleteObject(font);
     }
 }

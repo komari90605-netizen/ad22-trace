@@ -1,5 +1,9 @@
 # Trace · AD22 电路导航
 
+> 此分支提供搜索预览，v1.0.0 稳定包不含此功能。按下方源码构建步骤编译当前分支即可体验，保留原有稳定版时可以将 target 下的程序另存为 `Trace-Search-Preview.exe` 放在稳定版 `Trace.exe` 旁边。
+>
+> 按 Ctrl+F，输入位号、网络或模块名。完整匹配优先，大小写不限。按 F3 或搜索框内的 Enter 切换到下一项，Shift+F3 反向切换。Esc 退出搜索。查找只在画布内移动，双击结果才会请求 AD 定位。
+
 在 Windows 原生阅读器中双击逻辑框图，跳到 Altium Designer 22 的原理图。模块绑定器件，箭头绑定扁平网络。目标保留原色，其他图元淡化。定位前取消已有选区，不选中新对象。
 
 [下载 Windows x64 便携包及 SHA-256](https://github.com/komari90605-netizen/ad22-trace/releases/latest) · [绘图 skill](.agents/skills/ad22-drawio/SKILL.md) · [示例框图](examples/Aurora.drawio)

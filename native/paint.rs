@@ -281,11 +281,23 @@ impl Pen {
         );
         self.text(
             (cw + 18, TOP + 36, 220, 22),
-            &format!(
-                "{} 个模块    /    {} 条连线",
-                m.modules,
-                m.items.len() - m.modules
-            ),
+            &if m.query.is_empty() {
+                format!(
+                    "{} 个模块    /    {} 条连线",
+                    m.modules,
+                    m.items.len() - m.modules
+                )
+            } else if m.matches.is_empty() {
+                "没有匹配项".into()
+            } else {
+                let pos = m
+                    .matches
+                    .iter()
+                    .position(|&idx| Some(idx) == m.selected)
+                    .map(|n| n + 1)
+                    .unwrap_or(0);
+                format!("匹配 {pos} / {}   ·   F3 下一个", m.matches.len())
+            },
             13,
             MUTED,
             false,

@@ -147,7 +147,7 @@ pub const TOP: i32 = 68;
 pub const FOOT: i32 = 52;
 pub const SIDE: i32 = 256;
 pub const ROW: i32 = 40;
-pub const FIRST: i32 = 139;
+pub const FIRST: i32 = 181;
 #[derive(Default)]
 pub struct App {
     pub demo: bool,
@@ -168,8 +168,52 @@ pub struct App {
     pub drag: Option<(i32, i32)>,
     pub dpi: f64,
     pub fitted: bool,
+    pub query: String,
+    pub matches: Vec<usize>,
 }
 impl App {
+    // Work only on the loaded diagram. Searching never sends a probe to AD.
+    pub fn search(&mut self, text: &str) {
+        self.query = text.trim().to_lowercase();
+        self.matches.clear();
+        if self.query.is_empty() {
+            return;
+        }
+        let mut partial = Vec::new();
+        for (idx, item) in self.items.iter().enumerate() {
+            let label = item.label.to_lowercase();
+            let detail = item.detail.to_lowercase();
+            if label == self.query || detail.split(" · ").any(|v| v == self.query) {
+                self.matches.push(idx);
+            } else if label.contains(&self.query) || detail.contains(&self.query) {
+                partial.push(idx);
+            }
+        }
+        self.matches.extend(partial);
+        if self.pending.is_none() {
+            self.selected = None;
+            self.next_match(false);
+        }
+    }
+    pub fn next_match(&mut self, reverse: bool) {
+        let n = self.matches.len();
+        if n == 0 || self.pending.is_some() {
+            return;
+        }
+        let old = self.matches.iter().position(|&v| Some(v) == self.selected);
+        let next = match (old, reverse) {
+            (Some(k), true) => (k + n - 1) % n,
+            (Some(k), false) => (k + 1) % n,
+            (None, true) => n - 1,
+            (None, false) => 0,
+        };
+        let idx = self.matches[next];
+        self.selected = Some(idx);
+        self.fitted = false;
+        self.scale = self.scale.max(1.);
+        self.focus(self.items[idx].center());
+        self.scroll = (idx as i32 * ROW - ROW * 2).clamp(0, self.max_scroll());
+    }
     pub fn width(&self) -> i32 {
         self.width - SIDE
     }
@@ -287,6 +331,7 @@ impl App {
         .into();
         if action == "open" {
             self.items.clear();
+            self.matches.clear();
             self.diagram = Value::Null;
             self.modules = 0;
             self.selected = None;
@@ -327,7 +372,8 @@ impl App {
                 s(&v["reason"]).into()
             };
             self.diagram = v;
-            self.fit()
+            self.fit();
+            self.search(&self.query.clone());
         } else if self.action == "clear" {
             self.status = "高亮已清除".into()
         } else {
@@ -376,5 +422,20 @@ mod tests {
         assert_eq!(app.hit((x + w / 2, y + h / 2)), Some(7));
         let req = json!({"action":"locate","file":file,"demo":true,"id":"rail","revision":app.diagram["revision"]});
         assert_eq!(list(&worker(base, req).unwrap()["choices"]).len(), 2);
+        app.search(" u2 ");
+        assert_eq!(app.selected, Some(2));
+        app.search("I2c_sDa");
+        assert_eq!(app.selected, Some(8));
+        app.search("传感");
+        assert_eq!(app.selected, Some(3));
+        app.search("u");
+        let first = app.selected;
+        app.next_match(false);
+        assert_ne!(first, app.selected);
+        app.next_match(true);
+        assert_eq!(first, app.selected);
+        app.search("NoSuchPart");
+        assert_eq!(app.selected, None);
+        assert!(app.pending.is_none());
     }
 }
