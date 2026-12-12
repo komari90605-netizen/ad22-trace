@@ -5,6 +5,9 @@ Var
     TraceBusy : Boolean;
     LastRead, LastSeen, LastData, Phase : String;
     HighlightSheet : WideString;
+    WatchKey : String;
+    WatchState : WideString;
+    WatchTicks : Integer;
 
 { TStringList files stay ASCII even on Windows installations using a legacy code page. }
 Function Wire(S : WideString) : String;
@@ -347,6 +350,55 @@ Begin
     End;
 End;
 
+{ Never compile or walk pins in the timer. Invalidate permanently on the
+  first change, even if the user saves or undoes before the next jump. }
+Function DesignState(P : IProject) : WideString;
+Var
+    D : IDocument;
+    OpenDoc : IServerDocument;
+    I, Age : Integer;
+    State, F : WideString;
+Begin
+    Result := '';
+    If P = Nil Then Exit;
+    If P.DM_NeedsCompile Then Exit;
+    F := P.DM_ProjectFullPath;
+    If F = '' Then Exit;
+    OpenDoc := Client.GetDocumentByPath(F);
+    If OpenDoc <> Nil Then If OpenDoc.Modified Then Exit;
+    Age := FileAge(F);
+    If Age = -1 Then Exit;
+    State := F + #9 + IntToStr(Age);
+    For I := 0 To P.DM_LogicalDocumentCount - 1 Do
+    Begin
+        D := P.DM_LogicalDocuments(I);
+        F := D.DM_FullPath;
+        State := State + #9 + F;
+        If UpperCase(ExtractFileExt(F)) = '.SCHDOC' Then
+        Begin
+            OpenDoc := Client.GetDocumentByPath(F);
+            If OpenDoc <> Nil Then If OpenDoc.Modified Then Exit;
+            Age := FileAge(F);
+            If Age = -1 Then Exit;
+            State := State + #9 + IntToStr(Age) + #9 + IntToStr(D.DM_ComponentCount)
+                + #9 + IntToStr(D.DM_NetCount);
+        End;
+    End;
+    Result := State;
+End;
+
+Procedure CheckWatch;
+Var W : IWorkspace;
+Begin
+    If WatchKey = '' Then Exit;
+    Try
+        W := GetWorkspace;
+        If DesignState(W.DM_FocusedProject) <> WatchState Then WatchKey := '';
+    Except
+        WatchKey := '';
+    End;
+End;
+
 Procedure ExecuteTrace(Req, Lines : TStringList);
 Var
     W : IWorkspace;
@@ -369,18 +421,51 @@ Begin
     End;
     W := GetWorkspace;
     P := W.DM_FocusedProject;
-    If Not Capture(P,Lines) Then Begin Failure(Lines,'Open a saved project first'); Exit; End;
-    If Req[1] = 'SNAPSHOT' Then
+    If (Req[1] = 'FAST') Or (Req[1] = 'CHECK') Then
     Begin
-        LastRead := Req[0];
-        LastData := Lines.Text;
-        Exit;
+        If Req.Count < 3 Then Begin Failure(Lines,'Incomplete request'); Exit; End;
+        CheckWatch;
+        If (WatchKey = '') Or (Req[2] <> WatchKey) Then Begin Lines.Add('STALE'); Exit; End;
+        If Req[1] = 'CHECK' Then Begin Lines.Add('CURRENT'); Exit; End;
+    End
+    Else
+    Begin
+        CheckWatch;
+        If Not Capture(P,Lines) Then
+        Begin
+            WatchKey := '';
+            Failure(Lines,'Open a saved project first');
+            Exit;
+        End;
+        { A read from another client can share the same unchanged design. }
+        If LastData <> Lines.Text Then WatchKey := '';
+        If Req[1] = 'SNAPSHOT' Then
+        Begin
+            LastRead := Req[0];
+            LastData := Lines.Text;
+            If Req.Count > 2 Then If Req[2] = 'WATCH' Then
+            Begin
+                Try
+                    WatchState := DesignState(P);
+                    If WatchState <> '' Then
+                    Begin
+                        If WatchKey = '' Then WatchKey := LastRead;
+                        Lines.Add('WATCH' + #9 + WatchKey);
+                    End
+                    Else WatchKey := '';
+                Except
+                    WatchKey := '';
+                End;
+            End;
+            Exit;
+        End;
+        If Req.Count < 4 Then Begin Failure(Lines,'Incomplete request'); Exit; End;
+        If (Req[2] <> LastRead) Or (LastData <> Lines.Text) Then
+        Begin Failure(Lines,'Project changed, verify again'); Exit; End;
+        LastRead := '';
+        Lines.Clear;
     End;
     If Req.Count < 4 Then Begin Failure(Lines,'Incomplete request'); Exit; End;
-    If (Req[2] <> LastRead) Or (LastData <> Lines.Text) Then
-    Begin Failure(Lines,'Project changed, verify again'); Exit; End;
-    LastRead := '';
-    Lines.Clear;
     F := '';
     For I := 0 To P.DM_LogicalDocumentCount - 1 Do
         If Wire(P.DM_LogicalDocuments(I).DM_FullPath) = Req[3] Then
@@ -391,12 +476,17 @@ Begin
     Ext := UpperCase(ExtractFileExt(F));
     If Not FileExists(Inbox + 'request.txt') Then Exit;
     If (Req[1] = 'PCB') And (Ext = '.PCBDOC') Then ViewDoc := Client.OpenDocument('PCB',F)
-    Else If (Req[1] = 'HIGHLIGHT') And (Ext = '.SCHDOC') And (Req.Count >= 6) Then
+    Else If ((Req[1] = 'HIGHLIGHT') Or (Req[1] = 'FAST')) And (Ext = '.SCHDOC') And (Req.Count >= 6) Then
         ViewDoc := Client.OpenDocument('SCH',F)
     Else Begin Failure(Lines,'Invalid project document'); Exit; End;
     If ViewDoc = Nil Then Begin Failure(Lines,'Could not open document'); Exit; End;
     Phase := Req[1];
     Client.ShowDocument(ViewDoc);
+    If Req[1] = 'FAST' Then
+    Begin
+        CheckWatch;
+        If WatchKey = '' Then Begin Lines.Add('STALE'); Exit; End;
+    End;
     If Req[1] = 'PCB' Then BoardRows(F,Lines)
     Else HighlightObjects(TargetDoc,F,Req,Lines);
 End;
@@ -416,7 +506,20 @@ Var
     Key, Tmp : String;
 Begin
     If TraceBusy Then Exit;
-    If Not FileExists(Inbox + 'request.txt') Then Exit;
+    If Not FileExists(Inbox + 'request.txt') Then
+    Begin
+        If WatchKey = '' Then Exit;
+        Inc(WatchTicks);
+        If WatchTicks < 7 Then Exit;
+        WatchTicks := 0;
+        TraceBusy := True;
+        Try
+            CheckWatch;
+        Finally
+            TraceBusy := False;
+        End;
+        Exit;
+    End;
     TraceBusy := True;
     Req := TStringList.Create;
     Lines := TStringList.Create;
@@ -431,6 +534,7 @@ Begin
             Try
                 ExecuteTrace(Req,Lines);
             Except
+                WatchKey := '';
                 Failure(Lines,'AD API error during ' + Phase);
             End;
             Lines.Insert(0,Key);
@@ -439,6 +543,7 @@ Begin
             Lines.SaveToFile(Tmp);
             If RenameFile(Tmp,Inbox + Key + '.out') Then StateLabel.Caption := Req[1] + ' - ' + TimeToStr(Now);
         Except
+            WatchKey := '';
             StateLabel.Caption := 'IPC error';
         End;
     Finally
@@ -452,6 +557,7 @@ Procedure TracePanelClose(Sender : TObject; Var Action : TCloseAction);
 Var Sch : ISch_Document;
 Begin
     PollTimer.Enabled := False;
+    WatchKey := '';
     If HighlightSheet <> '' Then
     Begin
         Sch := SchServer.GetCurrentSchDocument;
@@ -465,6 +571,8 @@ Procedure StartTrace;
 Var Marker : TStringList;
 Begin
     TraceBusy := False;
+    WatchKey := '';
+    WatchTicks := 0;
     LastRead := '';
     LastSeen := '';
     HighlightSheet := '';

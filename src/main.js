@@ -7,7 +7,7 @@ import {design,identity,name} from './model.js'
 
 const demo=process.argv.includes('--demo')
 const service=new Service(new Bridge({demo}))
-const server=new McpServer({name:'ad22-trace',version:'1.0.0'})
+const server=new McpServer({name:'ad22-trace',version:'1.1.0'})
 const fileName=z.string().regex(/^[a-zA-Z0-9_\u4e00-\u9fff-]{1,80}$/)
 const tool=(key,description,inputSchema,fn)=>server.registerTool(key,{
   description:(demo?'[SIMULATED] ':'')+description,inputSchema
@@ -34,7 +34,7 @@ tool('drawio_verify','Verify an output diagram against AD. Name excludes extensi
   const {verified,reason,targets,current}=await service.verify(await service.get(name))
   return {verified,reason,targets,current}
 })
-tool('locate','Highlight in AD without selecting after fresh validation. Multiple sheets return choices unless sheet is provided.',{
+tool('locate','Highlight in AD without selecting. Reuse verified mappings while AD confirms no changes. Multiple sheets return choices unless sheet is provided.',{
   name:fileName,id:name,sheet:name.optional()
 },async ({name,id,sheet})=>service.navigate(await service.get(name),id,sheet))
 tool('clear_highlight','Clear Trace dimming on the current schematic.',{},

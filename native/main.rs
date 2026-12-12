@@ -104,7 +104,7 @@ unsafe fn action(hwnd: HWND, m: &mut App, j: usize) {
 }
 unsafe fn update(hwnd: HWND, m: &App) {
     if m.pending.is_some() {
-        SetTimer(hwnd, 1, 60, None);
+        SetTimer(hwnd, 1, 20, None);
     } else {
         KillTimer(hwnd, 1);
     }

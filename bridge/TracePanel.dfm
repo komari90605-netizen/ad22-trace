@@ -15,7 +15,7 @@ object TracePanel: TTracePanel
   end
   object PollTimer: TTimer
     Enabled = False
-    Interval = 220
+    Interval = 70
     OnTimer = PollTimerTimer
     Left = 215
     Top = 14

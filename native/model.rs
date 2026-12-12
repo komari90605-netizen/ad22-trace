@@ -1,10 +1,13 @@
 use serde_json::{json, Value};
 use std::{
-    io::Write,
+    io::{BufRead, BufReader, Write},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc::{self, Receiver},
+    process::{Child, ChildStdout, Command, Stdio},
+    sync::{
+        mpsc::{self, Receiver},
+        Arc, Mutex,
+    },
     thread,
 };
 pub fn root() -> PathBuf {
@@ -27,40 +30,47 @@ pub fn root() -> PathBuf {
         }
     }
 }
-pub fn worker(dir: &Path, request: Value) -> Result<Value, String> {
-    let node = dir.join("runtime/node.exe");
-    let exe = if node.exists() {
-        node
-    } else {
-        PathBuf::from("node.exe")
-    };
-    let mut child = Command::new(exe)
-        .arg(dir.join("src/desktop.js"))
-        .current_dir(dir)
-        .creation_flags(0x08000000)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("请检查运行时和部署目录 · {e}"))?;
-    let sent = child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(request.to_string().as_bytes());
-    let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() || sent.is_err() {
-        return Err(format!(
-            "脚本执行失败 · {}",
-            String::from_utf8_lossy(&output.stderr)
-        ));
-    }
-    let data: Value =
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("无法读取返回值 · {e}"))?;
-    if let Some(msg) = data["error"].as_str() {
-        Err(msg.into())
-    } else {
-        Ok(data)
+#[derive(Default)]
+struct Worker(Option<(Child, BufReader<ChildStdout>)>);
+
+impl Worker {
+    fn request(&mut self, dir: &Path, request: Value) -> Result<Value, String> {
+        // Take ownership until we receive a complete reply. A broken pipe is
+        // discarded and the next user action starts with an empty cache.
+        let (mut child, mut reader) = if let Some(pair) = self.0.take() {
+            pair
+        } else {
+            let node = dir.join("runtime/node.exe");
+            let exe = if node.exists() {
+                node
+            } else {
+                PathBuf::from("node.exe")
+            };
+            let mut child = Command::new(exe)
+                .arg(dir.join("src/desktop.js"))
+                .current_dir(dir)
+                .creation_flags(0x08000000)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("请检查运行时和部署目录 · {e}"))?;
+            let reader = BufReader::new(child.stdout.take().unwrap());
+            (child, reader)
+        };
+        let mut line = String::new();
+        writeln!(child.stdin.as_mut().unwrap(), "{request}").map_err(|e| e.to_string())?;
+        if reader.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            return Err("定位进程已退出，请重试".into());
+        }
+        let data: Value =
+            serde_json::from_str(&line).map_err(|e| format!("无法读取返回值 · {e}"))?;
+        self.0 = Some((child, reader));
+        if let Some(msg) = data["error"].as_str() {
+            Err(msg.into())
+        } else {
+            Ok(data)
+        }
     }
 }
 pub fn s(v: &Value) -> &str {
@@ -159,6 +169,7 @@ pub struct App {
     pub status: String,
     pub ok: bool,
     pub pending: Option<Receiver<Result<Value, String>>>,
+    worker: Arc<Mutex<Worker>>,
     pub action: String,
     pub scale: f64,
     pub origin: Pt,
@@ -282,7 +293,7 @@ impl App {
         self.status = match action {
             "open" => "正在核对器件和网络…",
             "clear" => "正在清除高亮…",
-            _ => "正在重新验证并定位…",
+            _ => "正在定位…",
         }
         .into();
         if action == "open" {
@@ -295,8 +306,9 @@ impl App {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
+        let worker = self.worker.clone();
         thread::spawn(move || {
-            let _ = tx.send(worker(&root(), req));
+            let _ = tx.send(worker.lock().unwrap().request(&root(), req));
         });
     }
     pub fn complete(&mut self, result: Result<Value, String>) -> Option<Value> {
@@ -357,7 +369,11 @@ mod tests {
     fn hit_zoom_and_choices() {
         let base = Path::new(env!("CARGO_MANIFEST_DIR"));
         let file = base.join("examples/Aurora.drawio");
-        let d = worker(base, json!({"action":"open","file":file,"demo":true})).unwrap();
+        let mut worker = Worker::default();
+        let d = worker
+            .request(base, json!({"action":"open","file":file,"demo":true}))
+            .unwrap();
+        let pid = worker.0.as_ref().unwrap().0.id();
         let mut app = App {
             width: 1380,
             height: 750,
@@ -375,6 +391,10 @@ mod tests {
         let (x, y, w, h) = app.label_box(&app.items[7]);
         assert_eq!(app.hit((x + w / 2, y + h / 2)), Some(7));
         let req = json!({"action":"locate","file":file,"demo":true,"id":"rail","revision":app.diagram["revision"]});
-        assert_eq!(list(&worker(base, req).unwrap()["choices"]).len(), 2);
+        assert_eq!(
+            list(&worker.request(base, req).unwrap()["choices"]).len(),
+            2
+        );
+        assert_eq!(pid, worker.0.as_ref().unwrap().0.id());
     }
 }

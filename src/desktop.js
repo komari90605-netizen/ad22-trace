@@ -1,14 +1,13 @@
-// One short-lived worker per action. The native reader never opens a socket.
+// One private stdin/stdout pipe per reader. EOF releases the in-memory mapping.
 import {readFile,stat} from 'node:fs/promises'
 import {createHash} from 'node:crypto'
 import {stdin,stdout} from 'node:process'
-import {json} from 'node:stream/consumers'
+import {createInterface} from 'node:readline'
 import {Bridge} from './bridge.js'
 import {Service} from './service.js'
 import {check} from './model.js'
 
-async function handle({demo,action,file,revision,id,sheet}){
-  const svc=new Service(new Bridge({demo:demo===true}))
+async function handle(svc,{action,file,revision,id,sheet}){
   if(action==='clear')return svc.bridge.clearHighlight()
   check(typeof file==='string' && /\.drawio$/i.test(file),'请选择 .drawio 文件')
   const info=await stat(file)
@@ -19,8 +18,14 @@ async function handle({demo,action,file,revision,id,sheet}){
   check(action==='locate' && revision===hash,'框图已更改，请重新验证')
   return svc.navigate(xml,id,sheet || undefined)
 }
-try{
-  stdout.write(JSON.stringify(await handle(await json(stdin))))
-}catch(e){
-  stdout.write(JSON.stringify({error:e.message}))
+let svc
+for await(const line of createInterface({input:stdin,crlfDelay:Infinity})){
+  try{
+    const request=JSON.parse(line)
+    const demo=request.demo===true
+    if(svc?.bridge.demo!==demo)svc=new Service(new Bridge({demo}))
+    stdout.write(JSON.stringify(await handle(svc,request))+'\n')
+  }catch(e){
+    stdout.write(JSON.stringify({error:e.message})+'\n')
+  }
 }

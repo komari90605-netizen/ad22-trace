@@ -73,12 +73,91 @@ test('reject unsupported or malformed input',()=>{
   for(const text of ['<!DOCTYPE a>'+xml,xml.replace('id="ldo"','id="usb"'),'<mxfile/>',xml.replace('vertex="1"','vertex="0"'),xml.replace('<object ','<other ')])
     assert.throws(()=>parse(text))
 })
-test('fresh verification for each navigation, even after a sheet picker',async()=>{
+test('without watch support, keep verifying each navigation including after a sheet picker',async()=>{
   const svc=demo()
   assert.equal((await svc.verify(xml)).verified,true)
   assert.equal((await svc.navigate(xml,'rail')).choices.length,2)
   svc.bridge.read=async()=>({s:{...s,project:'E:\\Aurora.PrjPcb'}})
   await assert.rejects(svc.navigate(xml,'rail','01_Power.SchDoc'),/已变化/)
+})
+function watched(){
+  const bridge=new Bridge()
+  const svc=new Service(bridge)
+  const state={commands:[],s:structuredClone(s),current:true}
+  bridge.read=async watch=>{
+    assert.equal(watch,true)
+    state.commands.push('SNAPSHOT')
+    return {s:structuredClone(state.s),ticket:'read',watch:{key:'session'}}
+  }
+  bridge.unchanged=async()=>true
+  bridge.request=async(command,key)=>{
+    state.commands.push(command)
+    assert.equal(key,'session')
+    if(!state.current)return {rows:[['STALE']]}
+    if(command==='CHECK')return {rows:[['CURRENT']]}
+    assert.equal(command,'FAST')
+    return {rows:[['HIGHLIGHTED','1','0','0','4','0']]}
+  }
+  return {svc,state}
+}
+test('unchanged jumps reuse verified targets across modules and page choices, F5 forces a snapshot',async()=>{
+  const {svc,state}=watched()
+  assert.ok((await svc.verify(xml)).verified)
+  assert.equal((await svc.navigate(xml,'usb')).refs[0],'J1')
+  assert.equal((await svc.navigate(xml,'rail')).choices.length,2)
+  assert.equal((await svc.navigate(xml,'rail','02_Core.SchDoc')).net,'+3V3')
+  assert.ok((await svc.verify(xml)).verified)
+  assert.deepEqual(state.commands,['SNAPSHOT','FAST','CHECK','FAST','SNAPSHOT'])
+  await assert.rejects(svc.navigate(xml.replace('J1&quot;','J9&quot;'),'usb'),/器件不存在/)
+  assert.equal(state.commands.at(-1),'SNAPSHOT')
+})
+test('a changed design after page choice or before a menu is revalidated before any highlight',async()=>{
+  for(const sheet of [undefined,'02_Core.SchDoc']){
+    const {svc,state}=watched()
+    await svc.navigate(xml,'rail')
+    state.current=false
+    if(sheet)state.s.documents[1].components[0].pins[0].net='OTHER'
+    else state.s.documents[1].modified=true
+    await assert.rejects(svc.navigate(xml,'rail',sheet),sheet?/已变化/:/保存/)
+    assert.deepEqual(state.commands,['SNAPSHOT',sheet?'FAST':'CHECK','SNAPSHOT'])
+  }
+})
+test('expired session recovers once, uncertain highlight errors are never replayed',async()=>{
+  const {svc,state}=watched()
+  await svc.verify(xml)
+  const request=svc.bridge.request
+  svc.bridge.request=async(...args)=>{
+    svc.bridge.request=request
+    return {rows:[['STALE']]}
+  }
+  assert.equal((await svc.navigate(xml,'usb')).selected,0)
+  assert.deepEqual(state.commands,['SNAPSHOT','SNAPSHOT','FAST'])
+  svc.bridge.request=async()=>{throw Error('timeout')}
+  await assert.rejects(svc.navigate(xml,'usb'),/timeout/)
+  assert.deepEqual(state.commands,['SNAPSHOT','SNAPSHOT','FAST'])
+})
+test('rapid saves on any project sheet, missing files and legacy panels disable reuse',async t=>{
+  const dir=await temp(t)
+  const files=['A.PrjPcb','One.SchDoc','Two.SchDoc'].map(f=>join(dir,f))
+  for(const file of files)await writeFile(file,'original')
+  const bridge=new Bridge()
+  let supported=true
+  bridge.request=async(...args)=>{
+    assert.deepEqual(args,['SNAPSHOT','WATCH'])
+    const rows=[['PROJECT',files[0]],['DOC',files[1],'0'],['DOC',files[2],'0']]
+    if(supported)rows.push(['WATCH','shared'])
+    return {ticket:'request',rows}
+  }
+  await sleep(30)
+  const ctx=await bridge.read(true)
+  assert.equal(ctx.watch.key,'shared')
+  assert.ok(await bridge.unchanged(ctx))
+  await writeFile(files[2],'modified')
+  assert.equal(await bridge.unchanged(ctx),false)
+  await rm(files[2])
+  assert.ok(!(await bridge.read(true)).watch)
+  supported=false
+  assert.ok(!(await bridge.read(true)).watch)
 })
 test('IPC ticket correlation and encoded non-ASCII, serialized calls, no replay on timeout',async t=>{
   const dir=await temp(t)

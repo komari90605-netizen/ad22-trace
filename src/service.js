@@ -13,6 +13,17 @@ export class Service{
   use(fn){
     return this.bridge.run(async()=>fn(await this.bridge.read()))
   }
+  // Keep one verified mapping in this client process. Only the live panel
+  // can authorize reuse of its ticket, including after a sheet picker.
+  async validate(xml,{plan,stamp},result){
+    this.mapping=null
+    const ctx=await this.bridge.read(true)
+    if(result)result.current=this.overview(ctx)
+    let targets
+    try{targets=inspect(ctx.s,plan,stamp).targets}
+    catch(e){e.code='MAPPING_INVALID';throw e}
+    return {xml,ctx,targets,plan}
+  }
   overview({s}){
     return {mode:this.bridge.demo?'demo':'live',project:s.project,documents:s.documents.map(d=>({file:d.file,modified:d.modified,components:d.components.length})),
       digest:s.documents.some(d=>/\.schdoc$/i.test(d.file))?identity(s).digest:null}
@@ -40,9 +51,10 @@ export class Service{
     const d=parse(xml)
     const result={...d,mode:this.bridge.demo?'demo':'live',verified:false}
     try{
-      await this.use(ctx=>{
-        result.current=this.overview(ctx)
-        result.targets=inspect(ctx.s,d.plan,d.stamp).targets
+      await this.bridge.run(async()=>{
+        const mapping=await this.validate(xml,d,result)
+        if(mapping.ctx.watch)this.mapping=mapping
+        result.targets=mapping.targets
         result.verified=true
       })
     }catch(e){
@@ -52,18 +64,35 @@ export class Service{
     }
     return result
   }
+  async locate({ctx,targets,plan},id,sheet,reused){
+    check(Object.hasOwn(targets,id),'无此映射')
+    const choices=targets[id]
+    if(!sheet && choices.length>1){
+      if(reused && !await this.bridge.current(ctx))return null
+      return {choices}
+    }
+    const target=sheet?choices.find(t=>t.sheet===sheet):choices[0]
+    check(target,'所选原理图不在映射内')
+    return this.bridge.probe(ctx,target,plan.links.find(e=>e.id===id)?.net)
+  }
   async navigate(xml,id,sheet){
-    const {plan,stamp}=parse(xml)
-    return this.use(async ctx=>{
-      let routes
-      try{routes=inspect(ctx.s,plan,stamp).targets}
-      catch(e){e.code='MAPPING_INVALID';throw e}
-      check(Object.hasOwn(routes,id),'无此映射')
-      const choices=routes[id]
-      if(!sheet && choices.length>1)return {choices}
-      const target=sheet?choices.find(t=>t.sheet===sheet):choices[0]
-      check(target,'所选原理图不在映射内')
-      return this.bridge.probe(ctx,target,plan.links.find(e=>e.id===id)?.net)
+    return this.bridge.run(async()=>{
+      const cached=this.mapping
+      this.mapping=null
+      if(cached?.xml===xml && await this.bridge.unchanged(cached.ctx)){
+        const hit=await this.locate(cached,id,sheet,true)
+        if(hit){
+          this.mapping=cached
+          return hit
+        }
+        // Only STALE guarantees that no highlight was applied. Never retry
+        // after an IPC failure or an ambiguous response.
+      }
+      const fresh=await this.validate(xml,parse(xml))
+      const result=await this.locate(fresh,id,sheet,false)
+      check(result,'定位期间工程已更改，请重试')
+      if(fresh.ctx.watch)this.mapping=fresh
+      return result
     })
   }
 }

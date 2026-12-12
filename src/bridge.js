@@ -30,7 +30,7 @@ async function recoverRequest(active,busy){
   if(!info)return
   if(!info.isFile() || info.size>1_000_000 || Date.now()-info.mtimeMs<30_000)throw Error(busy)
   const contents=await readFile(active,'utf8')
-  if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\r\n(?:SNAPSHOT|PCB|PROBE|HIGHLIGHT|CLEAR)\r\n/.test(contents))throw Error(busy)
+  if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\r\n(?:SNAPSHOT|PCB|PROBE|HIGHLIGHT|FAST|CHECK|CLEAR)\r\n/.test(contents))throw Error(busy)
   await removeIpcFile(active)
 }
 function relative(project,file){
@@ -57,6 +57,19 @@ export function fromRows(rows){
     else throw Error('未知的桥接数据')
   }
   return snapshot.parse({project,documents})
+}
+
+// FileAge in DelphiScript has coarse resolution. Catch rapid saves and
+// atomic replacements even when the editor is clean between timer ticks.
+async function versions(files,before){
+  try{
+    const values=await Promise.all(files.map(async file=>{
+      const f=await stat(file,{bigint:true})
+      if(!f.isFile() || (before && (f.mtimeNs>=before || f.ctimeNs>=before)))return null
+      return [f.dev,f.ino,f.size,f.mtimeNs,f.ctimeNs].join('/')
+    }))
+    return values.includes(null)?null:values.join('|')
+  }catch{return null}
 }
 
 // Each response is correlated to a random request. A new process never replays a pending probe.
@@ -99,7 +112,7 @@ export class Bridge {
             check(rows[0]?.[0]!=='ERROR',rows[0]?.[1]||'AD 脚本失败')
             return {ticket,rows}
           }catch(e){if(e.code!=='ENOENT')throw e}
-          await sleep(80)
+          await sleep(20)
         }
         throw Error('AD22 未响应，请运行 Trace.PrjScr 中的 StartTrace')
       }finally{
@@ -111,10 +124,25 @@ export class Bridge {
       finally{await removeIpcFile(lock)}
     }
   }
-  async read(){
+  async read(watch=false){
     if(this.demo)return {s:snapshot.parse(JSON.parse(await readFile(path.join(root,'examples/project.json'),'utf8')))}
-    const {ticket,rows}=await this.request('SNAPSHOT')
-    return {s:fromRows(rows),ticket}
+    const before=BigInt(Date.now())*1000000n
+    const {ticket,rows}=await this.request('SNAPSHOT',...(watch?['WATCH']:[]))
+    if(!watch || rows.at(-1)?.[0]!=='WATCH')return {s:fromRows(rows),ticket}
+    const [,key]=rows.pop()
+    const s=fromRows(rows)
+    const files=[s.project,...rows.filter(([type,file])=>type==='DOC' && /\.schdoc$/i.test(file))
+      .map(([,file])=>file)]
+    const version=await versions(files,before)
+    return {s,ticket,watch:key && version?{key,files,version}:null}
+  }
+  async unchanged({watch}){
+    return watch && await versions(watch.files)===watch.version
+  }
+  async current({watch}){
+    const {rows}=await this.request('CHECK',watch.key)
+    check(['CURRENT','STALE'].includes(rows[0]?.[0]),'AD 未确认工程状态')
+    return rows[0][0]==='CURRENT'
   }
   async document({s,ticket},file){
     const d=s.documents.find(d=>d.file===file)
@@ -138,10 +166,11 @@ export class Bridge {
     check(info.isFile()&& info.size<=1024*1024,'仅支持 1 MiB 内的文本')
     return {file,text:new TextDecoder('utf-8',{fatal:true}).decode(await readFile(target)),source:'disk'}
   }
-  async probe({s,ticket},target,net){
+  async probe({s,ticket,watch},target,net){
     if(this.demo)return {simulated:true,...target,net,selected:0}
     const file=path.win32.resolve(path.win32.dirname(s.project),target.sheet)
-    const {rows}=await this.request('HIGHLIGHT',ticket,file,net||'',...target.refs.map(r=>'C'+r),...target.labels.map(t=>'N'+t))
+    const {rows}=await this.request(watch?'FAST':'HIGHLIGHT',watch?.key??ticket,file,net||'',...target.refs.map(r=>'C'+r),...target.labels.map(t=>'N'+t))
+    if(watch && rows[0]?.[0]==='STALE')return null
     const [tag,total,labels,selected,dimmed,wires]=rows[0]
     check(tag==='HIGHLIGHTED' && Number(total)>0 && selected==='0','AD 未确认无选中高亮，请重新加载 Trace 脚本')
     return {simulated:false,...target,net,highlighted:Number(total),highlightedLabels:Number(labels),
