@@ -25,6 +25,31 @@ fn wide(t: &str) -> Vec<u16> {
 thread_local! {static APP:RefCell<App>=RefCell::new(App::default());}
 const PICK: u32 = WM_APP + 1;
 const CHOOSE: u32 = WM_APP + 2;
+const PIN: usize = 6;
+
+unsafe fn is_topmost(hwnd: HWND) -> bool {
+    GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
+}
+
+unsafe fn toggle_topmost(hwnd: HWND) -> bool {
+    let was_pinned = is_topmost(hwnd);
+    let after = if was_pinned {
+        HWND_NOTOPMOST
+    } else {
+        HWND_TOPMOST
+    };
+    SetWindowPos(
+        hwnd,
+        after,
+        0,
+        0,
+        0,
+        0,
+        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+    ) != 0
+        && is_topmost(hwnd) != was_pinned
+}
+
 unsafe fn open_dialog(hwnd: HWND) -> Option<PathBuf> {
     let mut buf = [0u16; 32768];
     let filter = wide("Trace (*.drawio)\0*.drawio\0");
@@ -99,6 +124,11 @@ unsafe fn action(hwnd: HWND, m: &mut App, j: usize) {
             if j == 3 { 0.8 } else { 1.25 },
         ),
         4 => m.fit(),
+        PIN => {
+            if !toggle_topmost(hwnd) {
+                m.status = "无法切换窗口置顶，请重试".into();
+            }
+        }
         _ => {}
     }
 }
@@ -196,6 +226,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             }
             WM_KEYDOWN => match w as u16 {
                 0x4f if GetKeyState(VK_CONTROL as i32) < 0 => action(hwnd, m, 0),
+                VK_T if GetKeyState(VK_CONTROL as i32) < 0 => {
+                    // Bit 30 is set for automatic repeats while T is held.
+                    if l & (1 << 30) == 0 {
+                        action(hwnd, m, PIN)
+                    }
+                }
                 VK_F5 => action(hwnd, m, 1),
                 VK_ESCAPE => action(hwnd, m, 2),
                 0x30 => action(hwnd, m, 4),
@@ -353,6 +389,58 @@ fn main() {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pin_button_fits_toolbar_and_toggles_real_window_without_moving_it() {
+        for width in [894, 1440] {
+            let toolbar = paint::buttons(width);
+            let mut edge = 157;
+            for ((x, y, w, h), _) in toolbar {
+                assert!(x > edge && y >= 0 && y + h <= TOP);
+                edge = x + w;
+            }
+            assert!(edge <= width);
+            assert_eq!(toolbar[PIN].1, "保持顶层");
+        }
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                null(),
+                WS_OVERLAPPEDWINDOW,
+                15,
+                25,
+                910,
+                510,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            );
+            assert!(!hwnd.is_null());
+            let bounds = || {
+                let mut r: RECT = zeroed();
+                assert_ne!(GetWindowRect(hwnd, &mut r), 0);
+                (r.left, r.top, r.right, r.bottom)
+            };
+            let original = bounds();
+            let mut m = App::default();
+            assert!(!is_topmost(hwnd));
+            for pinned in [true, false] {
+                action(hwnd, &mut m, PIN);
+                assert_eq!(is_topmost(hwnd), pinned);
+                assert_eq!(bounds(), original);
+                assert!(m.pending.is_none());
+                assert!(m.status.is_empty());
+            }
+            DestroyWindow(hwnd);
         }
     }
 }

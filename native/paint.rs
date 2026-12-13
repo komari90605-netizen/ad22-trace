@@ -20,7 +20,8 @@ fn accent(k: &str) -> u32 {
         _ => 0x49667d,
     }
 }
-pub fn buttons(w: i32) -> [(Rect, &'static str); 6] {
+pub fn buttons(width: i32) -> [(Rect, &'static str); 7] {
+    let w = width - 104;
     [
         ((w - 452, 16, 86, 36), "打开文件"),
         ((w - 359, 16, 86, 36), "重新验证"),
@@ -28,6 +29,7 @@ pub fn buttons(w: i32) -> [(Rect, &'static str); 6] {
         ((w - 166, 16, 35, 36), "−"),
         ((w - 128, 16, 72, 36), "适应"),
         ((w - 53, 16, 35, 36), "+"),
+        ((width - 108, 16, 90, 36), "保持顶层"),
     ]
 }
 struct Pen(HDC);
@@ -213,7 +215,7 @@ impl Pen {
         }
         RestoreDC(self.0, saved);
     }
-    unsafe fn draw(&self, m: &App) {
+    unsafe fn draw(&self, m: &App, topmost: bool) {
         let (w, h, cw) = (m.width, m.height, m.width());
         SetBkMode(self.0, TRANSPARENT as i32);
         self.area((0, 0, w, h), BG, BG, 0, 1);
@@ -232,8 +234,11 @@ impl Pen {
             false,
         );
         let name = m.file.file_name().unwrap_or_default().to_string_lossy();
+        let toolbar = buttons(w);
+        let ((toolbar_start, _, _, _), _) = toolbar[0];
+        let title_width = toolbar_start - 157 - 12;
         self.text(
-            (157, 10, w - 620, 27),
+            (157, 10, title_width, 27),
             if name.is_empty() {
                 "未打开文件"
             } else {
@@ -245,27 +250,29 @@ impl Pen {
             false,
         );
         self.text(
-            (157, 36, w - 620, 20),
+            (157, 36, title_width, 20),
             s(&m.diagram["plan"]["title"]),
             12,
             MUTED,
             false,
             false,
         );
-        for (j, (r, t)) in buttons(w).iter().enumerate() {
+        for (j, (r, t)) in toolbar.iter().enumerate() {
+            let pinned = j == super::PIN && topmost;
+            let filled = j == 0 || pinned;
             self.area(
                 *r,
-                if j == 0 { TEAL } else { WHITE },
-                if j == 0 { TEAL } else { HAIR },
+                if filled { TEAL } else { WHITE },
+                if filled { TEAL } else { HAIR },
                 10,
                 1,
             );
             self.text(
                 *r,
-                t,
+                if pinned { "已置顶" } else { t },
                 if j == 3 || j == 5 { 20 } else { 14 },
-                if j == 0 { WHITE } else { INK },
-                false,
+                if filled { WHITE } else { INK },
+                pinned,
                 true,
             );
         }
@@ -399,7 +406,7 @@ pub unsafe fn paint(hwnd: HWND, m: &App) {
         SetWindowExtEx(buf, 96, 96, null_mut());
         let dpi = (96. * m.dpi) as i32;
         SetViewportExtEx(buf, dpi, dpi, null_mut());
-        Pen(buf).draw(m);
+        Pen(buf).draw(m, super::is_topmost(hwnd));
         RestoreDC(buf, saved);
         BitBlt(dc, 0, 0, w, h, buf, 0, 0, SRCCOPY);
         SelectObject(buf, prev);

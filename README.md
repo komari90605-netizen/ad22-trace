@@ -8,7 +8,7 @@
 
 ## 给部署 agent 的操作步骤
 
-1. 准备 Windows x64 和已安装的 AD22，选择 [Releases](https://github.com/komari90605-netizen/ad22-trace/releases) 中的 `AD22-Trace-v1.1.0-win-x64.zip` 及其 `.sha256`。用 `Get-FileHash .\AD22-Trace-v1.1.0-win-x64.zip -Algorithm SHA256` 核对。GitHub 自动生成的 Source code 压缩包需要自行构建。
+1. 准备 Windows x64 和已安装的 AD22，选择 [Releases](https://github.com/komari90605-netizen/ad22-trace/releases) 中的 `AD22-Trace-v1.2.0-win-x64.zip` 及其 `.sha256`。用 `Get-FileHash .\AD22-Trace-v1.2.0-win-x64.zip -Algorithm SHA256` 核对。GitHub 自动生成的 Source code 压缩包需要自行构建。
 2. 完整解压到可写、可信的短英文路径，例如 `D:\Trace`。以下命令在包含 `Trace.exe` 的目录运行。便携包内有 Node.js、依赖、脚本、示例和隐藏的 `.agents`，无需在线安装。安装目录使用 ASCII，避免单引号和竖线，设计文件可以有中文名。应用未做代码签名。
 3. 执行 `.\runtime\node.exe .\src\setup.js` 或双击 `Setup.cmd`。它按当前目录生成 `bridge\TracePanel.pas` 和 `mcp-config.json`，建立 `bridge\ipc`、`output`，不会写全局配置。移动安装目录后关闭旧面板，重新执行并同步更新客户端。修改脚本请编辑 `.pas.in` 模板，生成文件会被覆盖。
 4. 先运行 `.\Trace.exe --demo`。应显示 Aurora 的 6 个模块、5 条连线和“验证通过”。双击 `+3V3` 应出现电源页和主控页。选主控页应提示 `02_Core.SchDoc / U2`。演示使用虚构数据，不访问 AD。
@@ -47,8 +47,11 @@ tool_timeout_sec = 90
 | 操作 | 快捷键 |
 | --- | --- |
 | 选择文件、重新加载校验 | Ctrl+O、F5 |
+| 保持顶层、取消置顶 | Ctrl+T |
 | 定位当前项、清除高亮 | Enter、Esc |
 | 缩放、适应画布 | 滚轮或加减键、数字 0 |
+
+点击阅读器右上角的“保持顶层”，按钮变为绿色的“已置顶”。切换到 AD、定位器件、打开其他框图或按 F5 时，阅读器仍保持在普通窗口上方。再次点击或在阅读器内按 Ctrl+T 可取消。置顶只影响当前阅读器窗口，新窗口默认关闭。
 | 平移 | 拖动画布空白处 |
 
 AD 中单击空白处不会清除 Trace 高亮。在阅读器点击“清除高亮”或按 Esc。切换高亮会覆盖当前页原有淡化效果。脚本不写入、保存或自动修改设计。读取 PCB 可能切换 AD 标签页。
