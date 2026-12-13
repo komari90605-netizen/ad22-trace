@@ -243,7 +243,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                     return DefWindowProcW(hwnd, msg, w, l);
                 }
             },
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => {
+                // Pan over any canvas content, without changing the selection.
+                if m.drag.is_none()
+                    && (0..m.width()).contains(&x)
+                    && (TOP..m.height - FOOT).contains(&y)
+                {
+                    m.drag = Some((PanButton::Right, x, y));
+                    SetCapture(hwnd);
+                }
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if m.drag.is_none() => {
                 if y < TOP {
                     if let Some(j) = paint::buttons(m.width)
                         .iter()
@@ -271,21 +281,29 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                             }
                         }
                     } else if x < m.width() {
-                        m.drag = Some((x, y));
+                        m.drag = Some((PanButton::Left, x, y));
                         SetCapture(hwnd);
                     }
                 }
             }
-            WM_MOUSEMOVE if m.drag.is_some() => {
-                let (a, b) = m.drag.replace((x, y)).unwrap();
-                m.origin.0 += (x - a) as f64;
-                m.origin.1 += (y - b) as f64;
-                m.fitted = false
-            }
-            WM_LBUTTONUP | WM_CAPTURECHANGED => {
-                if m.drag.take().is_some() {
+            WM_MOUSEMOVE if m.drag.is_some() => m.pan_to(x, y),
+            WM_LBUTTONUP | WM_RBUTTONUP => {
+                let button = if msg == WM_RBUTTONUP {
+                    PanButton::Right
+                } else {
+                    PanButton::Left
+                };
+                if m.drag.is_some_and(|d| d.0 == button) {
+                    m.pan_to(x, y);
+                    m.drag = None;
                     ReleaseCapture();
                 }
+            }
+            WM_CAPTURECHANGED => m.drag = None,
+            WM_CANCELMODE => {
+                m.drag = None;
+                drop(borrowed);
+                return DefWindowProcW(hwnd, msg, w, l);
             }
             WM_MOUSEWHEEL => {
                 let mut p = POINT {
@@ -397,6 +415,116 @@ fn main() {
 mod tests {
     use super::*;
 
+    unsafe fn test_window() -> HWND {
+        let hwnd = CreateWindowExW(
+            0,
+            wide("STATIC").as_ptr(),
+            null(),
+            WS_OVERLAPPEDWINDOW,
+            15,
+            25,
+            910,
+            510,
+            null_mut(),
+            null_mut(),
+            GetModuleHandleW(null()),
+            null(),
+        );
+        assert!(!hwnd.is_null());
+        hwnd
+    }
+
+    #[test]
+    fn right_pan_works_over_modules_wires_labels_and_background() {
+        let hwnd = unsafe { test_window() };
+        let send = |msg, x: i32, y: i32| unsafe {
+            proc(
+                hwnd,
+                msg,
+                0,
+                ((y as u16 as u32) << 16 | x as u16 as u32) as isize,
+            )
+        };
+        APP.with_borrow_mut(|m| {
+            m.width = 910;
+            m.height = 510;
+            m.dpi = 1.5;
+            m.action = "open".into();
+            m.complete(Ok(serde_json::json!({
+                "verified":true,
+                "plan":{"modules":[{"id":"a"}],"links":[{"id":"b","label":"GND"}]},
+                "geometry":{"a":{"x":50,"y":50,"width":40,"height":40},
+                            "b":{"points":[{"x":100,"y":100},{"x":200,"y":100}]}}
+            })));
+        });
+        for (x, y, hit) in [
+            (140, 140, Some(0)),
+            (220, 200, Some(1)),
+            (300, 210, Some(1)),
+            (50, 350, None),
+        ] {
+            APP.with_borrow_mut(|m| {
+                m.origin = (0., 0.);
+                m.scale = 2.;
+                m.selected = Some(if hit == Some(0) { 1 } else { 0 });
+                assert_eq!(m.hit((x, y)), hit);
+            });
+            send(WM_RBUTTONDOWN, x * 3 / 2, y * 3 / 2);
+            assert_eq!(unsafe { GetCapture() }, hwnd);
+            send(WM_MOUSEMOVE, x * 3 / 2 + 30, y * 3 / 2 - 45);
+            send(WM_LBUTTONUP, 0, 0);
+            APP.with_borrow(|m| assert_eq!(m.origin, (20., -30.)));
+            send(WM_RBUTTONUP, -15, 900);
+            send(WM_MOUSEMOVE, 0, 0);
+            APP.with_borrow(|m| {
+                assert_eq!(m.origin, (-10. - x as f64, 600. - y as f64));
+                assert_eq!(m.scale, 2.);
+                assert!(m.drag.is_none() && !m.fitted && m.pending.is_none());
+                assert_eq!(m.selected, Some(if hit == Some(0) { 1 } else { 0 }));
+            });
+        }
+        unsafe {
+            DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
+    fn pan_respects_canvas_bounds_capture_loss_and_left_drag() {
+        let hwnd = unsafe { test_window() };
+        let send = |msg, x, y| unsafe { proc(hwnd, msg, 0, (y << 16 | x) as isize) };
+        APP.with_borrow_mut(|m| {
+            m.width = 910;
+            m.height = 510;
+            m.dpi = 1.;
+            m.fit();
+        });
+        for (x, y) in [(100, TOP - 1), (910 - SIDE, 200), (100, 510 - FOOT)] {
+            send(WM_RBUTTONDOWN, x, y);
+            APP.with_borrow(|m| assert!(m.drag.is_none()));
+            send(WM_RBUTTONUP, x, y);
+        }
+        send(WM_RBUTTONDOWN, 100, 200);
+        send(WM_RBUTTONUP, 100, 200);
+        APP.with_borrow(|m| assert!(m.fitted && m.drag.is_none()));
+        send(WM_RBUTTONDBLCLK, 100, 200);
+        send(WM_MOUSEMOVE, 130, 210);
+        send(WM_CAPTURECHANGED, 0, 0);
+        send(WM_MOUSEMOVE, 120, 270);
+        send(WM_LBUTTONDOWN, 120, 270);
+        send(WM_RBUTTONUP, 0, 0);
+        send(WM_LBUTTONUP, 110, 250);
+        send(WM_RBUTTONDOWN, 110, 250);
+        send(WM_CANCELMODE, 0, 0);
+        send(WM_MOUSEMOVE, 200, 300);
+        APP.with_borrow(|m| {
+            assert_eq!(m.origin, (20., -10.));
+            assert!(m.drag.is_none());
+        });
+        unsafe {
+            DestroyWindow(hwnd);
+        }
+    }
+
     #[test]
     fn pin_button_fits_toolbar_and_toggles_real_window_without_moving_it() {
         for width in [894, 1440] {
@@ -410,21 +538,7 @@ mod tests {
             assert_eq!(toolbar[PIN].1, "保持顶层");
         }
         unsafe {
-            let hwnd = CreateWindowExW(
-                0,
-                wide("STATIC").as_ptr(),
-                null(),
-                WS_OVERLAPPEDWINDOW,
-                15,
-                25,
-                910,
-                510,
-                null_mut(),
-                null_mut(),
-                GetModuleHandleW(null()),
-                null(),
-            );
-            assert!(!hwnd.is_null());
+            let hwnd = test_window();
             let bounds = || {
                 let mut r: RECT = zeroed();
                 assert_ne!(GetWindowRect(hwnd, &mut r), 0);

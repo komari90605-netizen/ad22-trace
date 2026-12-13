@@ -158,6 +158,13 @@ pub const FOOT: i32 = 52;
 pub const SIDE: i32 = 256;
 pub const ROW: i32 = 40;
 pub const FIRST: i32 = 139;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum PanButton {
+    Left,
+    Right,
+}
+
 #[derive(Default)]
 pub struct App {
     pub demo: bool,
@@ -176,11 +183,21 @@ pub struct App {
     pub width: i32,
     pub height: i32,
     pub scroll: i32,
-    pub drag: Option<(i32, i32)>,
+    pub drag: Option<(PanButton, i32, i32)>,
     pub dpi: f64,
     pub fitted: bool,
 }
 impl App {
+    pub fn pan_to(&mut self, x: i32, y: i32) {
+        if let Some((button, a, b)) = self.drag {
+            if (x, y) != (a, b) {
+                self.origin.0 += (x - a) as f64;
+                self.origin.1 += (y - b) as f64;
+                self.drag = Some((button, x, y));
+                self.fitted = false;
+            }
+        }
+    }
     pub fn width(&self) -> i32 {
         self.width - SIDE
     }
@@ -334,7 +351,7 @@ impl App {
                 .collect();
             self.ok = v["verified"] == true;
             self.status = if self.ok {
-                "双击模块或连线定位   ·   拖动画布平移   ·   滚轮缩放".into()
+                "双击模块或连线定位   ·   按住右键平移画布   ·   滚轮缩放".into()
             } else {
                 s(&v["reason"]).into()
             };
