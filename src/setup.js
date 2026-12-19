@@ -1,6 +1,6 @@
 import {mkdir,readFile,writeFile} from 'node:fs/promises'
 import path from 'node:path'
-import {root} from './bridge.js'
+import {root,wakeKey} from './bridge.js'
 import './service.js'
 import '@modelcontextprotocol/sdk/server/mcp.js'
 import 'elkjs/lib/elk.bundled.js'
@@ -9,7 +9,7 @@ const file=(...parts)=>path.join(root,...parts)
 if (/[^\x20-\x7e]|['|]/.test(root))throw Error('Use a writable ASCII folder without apostrophes or pipes for the AD22 script, e.g. D:\\Trace')
 const inbox=file('bridge','ipc')
 for(const dir of [inbox,file('output')])await mkdir(dir,{recursive:true})
-const template=await readFile(file('bridge','TracePanel.pas.in'),'ascii')
+const template=(await readFile(file('bridge','TracePanel.pas.in'),'ascii')).replace('@WAKE@',wakeKey(inbox))
 if(!template.includes('@INBOX@'))throw Error('Incomplete TracePanel.pas.in')
 const dest=file('bridge','TracePanel.pas')
 const body=template.replace('@INBOX@',()=>inbox+'\\')

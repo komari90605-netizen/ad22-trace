@@ -1,5 +1,6 @@
 import {readFile,writeFile,mkdir,rename,unlink,realpath,stat} from 'node:fs/promises'
-import {randomUUID} from 'node:crypto'
+import {execFile} from 'node:child_process'
+import {randomUUID,createHash} from 'node:crypto'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import path from 'node:path'
@@ -10,6 +11,16 @@ export const root=fileURLToPath(new URL('../',import.meta.url))
 export const sample=path.join(root,'examples','Aurora.drawio')
 const encode=s=>s.replace(/[^\x20-\x7d]/g,c=>'~'+c.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0'))
 const decode=s=>s.replace(/~([0-9A-F]{4})/g,(_,n)=>String.fromCharCode(parseInt(n,16)))
+
+// Match only this installation. Never use a command or path from started.txt.
+export const wakeKey=dir=>createHash('sha256').update(path.resolve(dir).toLowerCase()).digest('hex').slice(0,16)
+export async function wakePanel(dir,launch=execFile){
+  if(process.platform!=='win32')return
+  const key=wakeKey(dir)
+  const marker=await readFile(path.join(dir,'started.txt'),'utf8')
+  if(marker.split(/\r?\n/)[1]!=='TraceWake-'+key)return
+  launch(path.join(root,'TraceWake.exe'),[key],{windowsHide:true,timeout:1000},()=>{})
+}
 
 // AD's timer can have request.txt open for a read just as a response arrives.
 // Keep ownership until cleanup finishes. Windows may reject unlink during that read.
@@ -74,10 +85,11 @@ async function versions(files,before){
 
 // Each response is correlated to a random request. A new process never replays a pending probe.
 export class Bridge {
-  constructor({demo=false,dir=path.join(root,'bridge','ipc'),timeout=20000}={}){
+  constructor({demo=false,dir=path.join(root,'bridge','ipc'),timeout=20000,wake=wakePanel}={}){
     this.demo=demo
     this.dir=dir
     this.timeout=timeout
+    this.wake=wake
     this.pending=Promise.resolve()
   }
   run(fn){
@@ -103,6 +115,8 @@ export class Bridge {
       await writeFile(tmp,[ticket,command,...args.map(encode)].join('\r\n')+'\r\n',{flag:'wx'})
       await rename(tmp,active)
       try{
+        // Never wait for the notifier or retry a command on notification failure.
+        void Promise.resolve().then(()=>this.wake(this.dir)).catch(()=>{})
         while(Date.now()<deadline){
           try{
             const reply=await readFile(response,'utf8')

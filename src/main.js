@@ -7,7 +7,7 @@ import {design,identity,name} from './model.js'
 
 const demo=process.argv.includes('--demo')
 const service=new Service(new Bridge({demo}))
-const server=new McpServer({name:'ad22-trace',version:'1.2.0'})
+const server=new McpServer({name:'ad22-trace',version:'1.2.1'})
 const fileName=z.string().regex(/^[a-zA-Z0-9_\u4e00-\u9fff-]{1,80}$/)
 const tool=(key,description,inputSchema,fn)=>server.registerTool(key,{
   description:(demo?'[SIMULATED] ':'')+description,inputSchema

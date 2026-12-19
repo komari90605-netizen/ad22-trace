@@ -1,12 +1,16 @@
 [package]
 name = "ad22-trace"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 publish = false
 
 [[bin]]
 name = "Trace"
 path = "native/main.rs"
+
+[[bin]]
+name = "TraceWake"
+path = "native/wake.rs"
 
 [dependencies]
 serde_json = "1"

@@ -13,9 +13,18 @@ object TracePanel: TTracePanel
     Height = 16
     Caption = 'Listening - close to disconnect'
   end
+  object WakeButton: TButton
+    Left = -100
+    Top = -100
+    Width = 1
+    Height = 1
+    Caption = 'TraceWake'
+    TabStop = False
+    OnClick = WakeButtonClick
+  end
   object PollTimer: TTimer
     Enabled = False
-    Interval = 70
+    Interval = 2000
     OnTimer = PollTimerTimer
     Left = 215
     Top = 14

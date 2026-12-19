@@ -7,7 +7,7 @@ Var
     HighlightSheet : WideString;
     WatchKey : String;
     WatchState : WideString;
-    WatchTicks : Integer;
+    PanelRunning : Boolean;
 
 { TStringList files stay ASCII even on Windows installations using a legacy code page. }
 Function Wire(S : WideString) : String;
@@ -500,18 +500,18 @@ Begin
     Result := True;
 End;
 
-Procedure PollTimerTimer(Sender : TObject);
+{ Both wake paths share the same ticket and busy guards. A dropped or
+  reentrant click is safe: request.txt stays published until the reply. }
+Procedure DispatchTrace(Source : String);
 Var
     Req, Lines : TStringList;
     Key, Tmp : String;
 Begin
+    If Not PanelRunning Then Exit;
     If TraceBusy Then Exit;
     If Not FileExists(Inbox + 'request.txt') Then
     Begin
         If WatchKey = '' Then Exit;
-        Inc(WatchTicks);
-        If WatchTicks < 7 Then Exit;
-        WatchTicks := 0;
         TraceBusy := True;
         Try
             CheckWatch;
@@ -541,7 +541,7 @@ Begin
             Lines.Add('END');
             Tmp := Inbox + Key + '.part';
             Lines.SaveToFile(Tmp);
-            If RenameFile(Tmp,Inbox + Key + '.out') Then StateLabel.Caption := Req[1] + ' - ' + TimeToStr(Now);
+            If RenameFile(Tmp,Inbox + Key + '.out') Then StateLabel.Caption := Source + Req[1] + ' - ' + TimeToStr(Now);
         Except
             WatchKey := '';
             StateLabel.Caption := 'IPC error';
@@ -553,9 +553,20 @@ Begin
     End;
 End;
 
+Procedure PollTimerTimer(Sender : TObject);
+Begin
+    DispatchTrace('Timer / ');
+End;
+
+Procedure WakeButtonClick(Sender : TObject);
+Begin
+    DispatchTrace('Wake / ');
+End;
+
 Procedure TracePanelClose(Sender : TObject; Var Action : TCloseAction);
 Var Sch : ISch_Document;
 Begin
+    PanelRunning := False;
     PollTimer.Enabled := False;
     WatchKey := '';
     If HighlightSheet <> '' Then
@@ -572,16 +583,18 @@ Var Marker : TStringList;
 Begin
     TraceBusy := False;
     WatchKey := '';
-    WatchTicks := 0;
+    WakeButton.Caption := 'TraceWake-@WAKE@';
     LastRead := '';
     LastSeen := '';
     HighlightSheet := '';
     LastData := '';
+    PanelRunning := True;
     TracePanel.Show;
     PollTimer.Enabled := True;
     Marker := TStringList.Create;
     Try
         Marker.Add(DateTimeToStr(Now));
+        Marker.Add(WakeButton.Caption);
         Marker.SaveToFile(Inbox + 'started.txt');
     Finally
         Marker.Free;
