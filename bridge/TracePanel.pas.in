@@ -8,6 +8,7 @@ Var
     WatchKey : String;
     WatchState : WideString;
     PanelRunning : Boolean;
+    WakeCount : Integer;
 
 { TStringList files stay ASCII even on Windows installations using a legacy code page. }
 Function Wire(S : WideString) : String;
@@ -350,8 +351,7 @@ Begin
     End;
 End;
 
-{ Never compile or walk pins in the timer. Invalidate permanently on the
-  first change, even if the user saves or undoes before the next jump. }
+{ Compare the current design on demand before reusing a verified mapping. }
 Function DesignState(P : IProject) : WideString;
 Var
     D : IDocument;
@@ -409,6 +409,11 @@ Var
     F, Ext : WideString;
     I : Integer;
 Begin
+    If Req[1] = 'PING' Then
+    Begin
+        Lines.Add('EVENT' + #9 + IntToStr(WakeCount));
+        Exit;
+    End;
     If Req[1] = 'CLEAR' Then
     Begin
         CurrentSch := SchServer.GetCurrentSchDocument;
@@ -500,26 +505,16 @@ Begin
     Result := True;
 End;
 
-{ Both wake paths share the same ticket and busy guards. A dropped or
-  reentrant click is safe: request.txt stays published until the reply. }
-Procedure DispatchTrace(Source : String);
+{ This button is the only entry point. Duplicate signals never replay a ticket. }
+Procedure WakeButtonClick(Sender : TObject);
 Var
     Req, Lines : TStringList;
     Key, Tmp : String;
 Begin
     If Not PanelRunning Then Exit;
+    Inc(WakeCount);
     If TraceBusy Then Exit;
-    If Not FileExists(Inbox + 'request.txt') Then
-    Begin
-        If WatchKey = '' Then Exit;
-        TraceBusy := True;
-        Try
-            CheckWatch;
-        Finally
-            TraceBusy := False;
-        End;
-        Exit;
-    End;
+    If Not FileExists(Inbox + 'request.txt') Then Exit;
     TraceBusy := True;
     Req := TStringList.Create;
     Lines := TStringList.Create;
@@ -531,6 +526,10 @@ Begin
             If Not ValidTicket(Key) Then Exit;
             If LastSeen = Key Then Exit;
             LastSeen := Key;
+            { The client stops signalling while a slow AD operation is in progress. }
+            Lines.Add(Key);
+            Lines.SaveToFile(Inbox + Key + '.ack');
+            Lines.Clear;
             Try
                 ExecuteTrace(Req,Lines);
             Except
@@ -541,7 +540,7 @@ Begin
             Lines.Add('END');
             Tmp := Inbox + Key + '.part';
             Lines.SaveToFile(Tmp);
-            If RenameFile(Tmp,Inbox + Key + '.out') Then StateLabel.Caption := Source + Req[1] + ' - ' + TimeToStr(Now);
+            If RenameFile(Tmp,Inbox + Key + '.out') Then StateLabel.Caption := 'Wake / ' + Req[1] + ' - ' + TimeToStr(Now);
         Except
             WatchKey := '';
             StateLabel.Caption := 'IPC error';
@@ -553,21 +552,11 @@ Begin
     End;
 End;
 
-Procedure PollTimerTimer(Sender : TObject);
-Begin
-    DispatchTrace('Timer / ');
-End;
-
-Procedure WakeButtonClick(Sender : TObject);
-Begin
-    DispatchTrace('Wake / ');
-End;
-
 Procedure TracePanelClose(Sender : TObject; Var Action : TCloseAction);
 Var Sch : ISch_Document;
 Begin
     PanelRunning := False;
-    PollTimer.Enabled := False;
+    If FileExists(Inbox + 'started.txt') Then DeleteFile(Inbox + 'started.txt');
     WatchKey := '';
     If HighlightSheet <> '' Then
     Begin
@@ -588,13 +577,15 @@ Begin
     LastSeen := '';
     HighlightSheet := '';
     LastData := '';
+    WakeCount := 0;
     PanelRunning := True;
     TracePanel.Show;
-    PollTimer.Enabled := True;
+
     Marker := TStringList.Create;
     Try
         Marker.Add(DateTimeToStr(Now));
         Marker.Add(WakeButton.Caption);
+        Marker.Add('EVENT-1');
         Marker.SaveToFile(Inbox + 'started.txt');
     Finally
         Marker.Free;

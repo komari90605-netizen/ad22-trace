@@ -55,6 +55,18 @@ fn helper_routes_click_only_to_the_matching_panel_across_processes() {
             "{:016x}",
             u64::from(std::process::id()) + 1
         )));
+        let sample = Command::new(env!("CARGO_BIN_EXE_TraceWake"))
+            .args([&key, "--memory"])
+            .output()
+            .unwrap();
+        assert!(sample.status.success());
+        let counters = String::from_utf8(sample.stdout).unwrap();
+        let mut values = counters.split_whitespace();
+        assert_eq!(
+            values.next().unwrap().parse::<u32>().unwrap(),
+            std::process::id()
+        );
+        assert!(values.next().unwrap().parse::<usize>().unwrap() > 0);
         assert!(send(&key));
         let mut msg = zeroed();
         assert_ne!(

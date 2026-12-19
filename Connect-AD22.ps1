@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 & (Join-Path $PSScriptRoot 'Setup.ps1')
 $node=Join-Path $PSScriptRoot 'runtime\node.exe'
 if (!(Test-Path -LiteralPath $node)) { $node=(Get-Command node.exe).Source }
+if (!(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'TraceWake.exe') -PathType Leaf)) { throw 'Missing TraceWake.exe. Extract the complete package.' }
 $instances = @(Get-Process -Name X2 -ErrorAction SilentlyContinue | Where-Object {
     $_.MainWindowTitle -like '*Altium Designer (22.*' -or $_.Path -like '*\Altium\AD22\X2.EXE'
 })

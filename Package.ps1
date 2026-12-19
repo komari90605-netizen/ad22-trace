@@ -21,10 +21,10 @@ try {
         'package.json','package-lock.json','bridge\TracePanel.pas.in','bridge\TracePanel.dfm','bridge\Trace.PrjScr',
         '.agents\skills\ad22-drawio\SKILL.md','.agents\skills\ad22-drawio\agents\openai.yaml',
         'examples\Aurora.drawio','examples\project.json','examples\diagram.json','examples\build.js',
-        'src\main.js','src\setup.js','src\desktop.js','src\model.js','src\drawio.js','src\bridge.js','src\service.js',
+        'src\main.js','src\diagnose.js','src\setup.js','src\desktop.js','src\model.js','src\drawio.js','src\bridge.js','src\service.js',
         'tests\desktop.test.js','tests\core.test.js','tests\mcp.test.js','tests\wake.test.js')
     foreach ($p in $files) { Copy-Item -LiteralPath $p -Destination (Join-Path $dst $p) }
-    Copy-Item -LiteralPath 'target\release\Trace.exe','target\release\TraceWake.exe' -Destination $dst
+    Copy-Item -LiteralPath 'target\release\Trace.exe','target\release\TraceWake.exe','target\release\TraceCheck.exe' -Destination $dst
     Copy-Item -LiteralPath $node -Destination "$dst\runtime\node.exe"
     Copy-Item -LiteralPath $NodeLicense -Destination "$dst\runtime\NODE-LICENSE.txt"
     $meta=cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-gnu | ConvertFrom-Json

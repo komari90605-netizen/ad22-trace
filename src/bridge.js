@@ -15,14 +15,16 @@ const decode=s=>s.replace(/~([0-9A-F]{4})/g,(_,n)=>String.fromCharCode(parseInt(
 // Match only this installation. Never use a command or path from started.txt.
 export const wakeKey=dir=>createHash('sha256').update(path.resolve(dir).toLowerCase()).digest('hex').slice(0,16)
 export async function wakePanel(dir,launch=execFile){
-  if(process.platform!=='win32')return
+  if(process.platform!=='win32')return false
   const key=wakeKey(dir)
   const marker=await readFile(path.join(dir,'started.txt'),'utf8')
-  if(marker.split(/\r?\n/)[1]!=='TraceWake-'+key)return
-  launch(path.join(root,'TraceWake.exe'),[key],{windowsHide:true,timeout:1000},()=>{})
+  if(marker.split(/\r?\n/)[1]!=='TraceWake-'+key)return false
+  return new Promise(resolve=>{
+    launch(path.join(root,'TraceWake.exe'),[key],{windowsHide:true,timeout:1000},error=>resolve(!error))
+  })
 }
 
-// AD's timer can have request.txt open for a read just as a response arrives.
+// AD can have request.txt open for a read just as a response arrives.
 // Keep ownership until cleanup finishes. Windows may reject unlink during that read.
 export async function removeIpcFile(file,remove=unlink){
   for(let attempt=0;;attempt++){
@@ -41,7 +43,7 @@ async function recoverRequest(active,busy){
   if(!info)return
   if(!info.isFile() || info.size>1_000_000 || Date.now()-info.mtimeMs<30_000)throw Error(busy)
   const contents=await readFile(active,'utf8')
-  if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\r\n(?:SNAPSHOT|PCB|PROBE|HIGHLIGHT|FAST|CHECK|CLEAR)\r\n/.test(contents))throw Error(busy)
+  if(!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\r\n(?:PING|SNAPSHOT|PCB|PROBE|HIGHLIGHT|FAST|CHECK|CLEAR)\r\n/.test(contents))throw Error(busy)
   await removeIpcFile(active)
 }
 function relative(project,file){
@@ -115,8 +117,10 @@ export class Bridge {
       await writeFile(tmp,[ticket,command,...args.map(encode)].join('\r\n')+'\r\n',{flag:'wx'})
       await rename(tmp,active)
       try{
-        // Never wait for the notifier or retry a command on notification failure.
-        void Promise.resolve().then(()=>this.wake(this.dir)).catch(()=>{})
+        // All attempts signal the same atomic publication. No background task
+        // survives the request. An ACK suppresses retries during a long capture.
+        let attempt=0,next=0,accepted=false,signalled=false
+        const delays=[350,900,1800,3500,Infinity]
         while(Date.now()<deadline){
           try{
             const reply=await readFile(response,'utf8')
@@ -126,12 +130,27 @@ export class Bridge {
             check(rows[0]?.[0]!=='ERROR',rows[0]?.[1]||'AD 脚本失败')
             return {ticket,rows}
           }catch(e){if(e.code!=='ENOENT')throw e}
+          if(!accepted && Date.now()>=next){
+            accepted=await stat(f(ticket+'.ack')).then(()=>true,e=>{
+              if(e.code!=='ENOENT')throw e
+              return false
+            })
+            if(!accepted){
+              next=Date.now()+delays[attempt++]
+              // A lost click is recoverable. Do not stall response pickup waiting for a helper.
+              void Promise.resolve().then(()=>this.wake(this.dir)).then(ok=>{if(ok)signalled=true},()=>{})
+            }
+          }
           await sleep(20)
         }
-        throw Error('AD22 未响应，请运行 Trace.PrjScr 中的 StartTrace')
+        if(accepted || signalled)throw Error('桥接已唤醒但未及时响应，请检查 AD 对话框和工程状态，勿重复启动面板')
+        throw Error('AD22 未响应，请检查 TraceWake.exe、面板、安装路径与运行权限')
       }finally{
         try{await removeIpcFile(active)}
-        finally{await removeIpcFile(response)}
+        finally{
+          try{await removeIpcFile(response)}
+          finally{await removeIpcFile(f(ticket+'.ack'))}
+        }
       }
     }finally{
       try{await removeIpcFile(tmp)}

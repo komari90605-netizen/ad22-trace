@@ -9,6 +9,7 @@ dist/
 runtime/
 Trace.exe
 TraceWake.exe
+TraceCheck.exe
 mcp-config.json
 test-results/
 *.log
