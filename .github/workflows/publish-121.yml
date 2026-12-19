@@ -1,0 +1,64 @@
+name: Publish Trace v1.2.1
+on:
+  push:
+    branches: ['release/v1.2.1']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dad43954242f1ba8bae66c6c5fd79bcc29ce4f17
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+          architecture: x64
+      - name: Verify and build the tagged source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          npm.cmd test
+          cargo test --release --locked
+          Invoke-WebRequest 'https://raw.githubusercontent.com/nodejs/node/v24.14.0/LICENSE' -OutFile node-LICENSE
+          ./Package.ps1 -NodeLicense ./node-LICENSE
+          $zip = 'AD22-Trace-v1.2.1-win-x64.zip'
+          $checksum = (Get-FileHash "dist/$zip").Hash.ToLowerInvariant()
+          if ((Get-Content "dist/$zip.sha256" -Raw).Trim() -ne "$checksum  $zip") {throw 'Checksum mismatch'}
+          Expand-Archive -LiteralPath "dist/$zip" -DestinationPath verify
+          Push-Location verify/AD22-Trace-v1.2.1-win-x64
+          if (!(Test-Path TraceWake.exe)) { throw 'Missing notifier' }
+          ./runtime/node.exe src/setup.js
+          ./runtime/node.exe --test "tests/*.test.js"
+          Pop-Location
+          @'
+          ## 降低 AD 空闲时的内存增长风险
+          
+          参考 [eda-agent 的修复](https://github.com/salitronic/eda-agent/commit/aeba1906c79e6b2301ec911ea95425b2858d9630)，新请求就绪后由 TraceWake.exe 通过 Windows 消息唤醒 AD 面板。空闲定时器由 70 ms 调整到 2000 ms，理论回调次数减少 96.5%。这不是实测内存降幅，尚未完成 AD22 长时间内存测试。
+          
+          - 面板显示 `Wake /` 时由消息唤醒，显示 `Timer /` 时由定时器接收。消息失败时仍能处理请求，通常额外等待不超过约 2 秒。
+          - 保留工程变化监控、定位前检查及重复请求保护。原有框图可继续使用。
+          
+          ## 升级
+          
+          关闭旧版 AD 内的 Trace 面板和阅读器，保留已有框图。下载 **AD22-Trace-v1.2.1-win-x64.zip** 和同名校验文件，核对后完整解压到新的可写英文目录，运行 `Setup.cmd` 并重新连接 AD。使用 MCP 时请同步新目录下的配置并重启客户端。仅替换 Trace.exe 无法修复旧脚本。
+          
+          已通过 22 项 Node.js 测试和 5 项 Rust 测试，包含跨进程 Windows 消息测试。
+          '@ | Set-Content release.md -Encoding utf8
+          Add-Content release.md "`nSHA-256  $checksum"
+      - name: Publish verified Windows package and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.2.1 dist/AD22-Trace-v1.2.1-win-x64.zip dist/AD22-Trace-v1.2.1-win-x64.zip.sha256 --target dad43954242f1ba8bae66c6c5fd79bcc29ce4f17 --title "Trace v1.2.1 · Windows x64" --notes-file release.md
+          if ($LASTEXITCODE) {exit 1}
+          gh release view v1.2.1 --json url,assets,isDraft,isPrerelease
