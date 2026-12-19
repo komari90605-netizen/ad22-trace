@@ -1,0 +1,68 @@
+name: Publish Trace v1.3.0
+on:
+  push:
+    branches: ['release/v1.3.0']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: a75f11aca7bc8802688367a3d1480f699e567d7e
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+          architecture: x64
+      - name: Verify and build the tagged source
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
+          npm.cmd ci --ignore-scripts --no-audit --no-fund
+          npm.cmd test
+          cargo test --release --locked
+          Invoke-WebRequest 'https://raw.githubusercontent.com/nodejs/node/v24.14.0/LICENSE' -OutFile node-LICENSE
+          ./Package.ps1 -NodeLicense ./node-LICENSE
+          $zip = 'AD22-Trace-v1.3.0-win-x64.zip'
+          $checksum = (Get-FileHash "dist/$zip").Hash.ToLowerInvariant()
+          if ((Get-Content "dist/$zip.sha256" -Raw).Trim() -ne "$checksum  $zip") {throw 'Checksum mismatch'}
+          Expand-Archive -LiteralPath "dist/$zip" -DestinationPath verify
+          Push-Location verify/AD22-Trace-v1.3.0-win-x64
+          if (!(Test-Path TraceWake.exe) -or !(Test-Path TraceCheck.exe) -or !(Test-Path src/diagnose.js)) { throw 'Missing notifier' }
+          ./runtime/node.exe src/setup.js
+          if (Select-String -Path bridge/TracePanel.pas,bridge/TracePanel.dfm -Pattern '@WAKE@|@INBOX@|OnTimer|TTimer') {throw 'Unexpected panel structure'}
+          ./runtime/node.exe --test "tests/*.test.js"
+          Pop-Location
+          @'
+          ## 移除 AD 面板的空闲定时器
+          
+          v1.3.0 删除了 v1.3.0 中每 2 秒触发的 DelphiScript 定时器。没有请求时，Trace 不再定时唤醒 AD 或扫描工程。请求就绪后，TraceWake.exe 发送 Windows 消息。未收到确认时只补发唤醒信号，最多 4 次，同一编号只执行一次。读取和定位时仍复核工程状态。
+          
+          ## 升级
+          
+          1. 关闭旧版 AD 内的 Trace 面板、阅读器及旧 MCP 进程，保留原有框图。
+          2. 下载 **AD22-Trace-v1.3.0-win-x64.zip** 和同名校验文件，核对后完整解压到新的可写英文目录，运行 `Setup.cmd`。
+          3. 重新连接 AD，更新 MCP 配置并重启客户端。确保 TraceWake.exe 可运行，权限与 AD 一致。旧版面板仍会轮询，单独更换阅读器无法生效。
+          
+          ## 验证与自检
+          
+          在 AD 22.11.1 上进行了两轮各 120 秒的空闲测试，两轮额外唤醒次数均为 0，结束后均能再次唤醒并复核工程状态。通过 25 项 Node.js 测试和 5 项 Rust 测试。
+          
+          在已保存的工程上双击 `TraceCheck.exe` 可自行复测。报告保存在本机 `bridge/ipc/diagnostic.json`，不上传工程内容。内存计数包含整个 AD 进程。测试针对空闲定时器引起的增长，无法排除主动操作和其他插件引起的增长。
+          '@ | Set-Content release.md -Encoding utf8
+          Add-Content release.md "`nSHA-256  $checksum"
+      - name: Publish verified Windows package and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.3.0 dist/AD22-Trace-v1.3.0-win-x64.zip dist/AD22-Trace-v1.3.0-win-x64.zip.sha256 --target a75f11aca7bc8802688367a3d1480f699e567d7e --title "Trace v1.3.0 · Windows x64" --notes-file release.md
+          if ($LASTEXITCODE) {exit 1}
+          gh release view v1.3.0 --json url,assets,isDraft,isPrerelease
